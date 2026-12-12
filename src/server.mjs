@@ -344,6 +344,15 @@ if (isDirectEntry) {
   const host = process.env.HOST || config.bindHost || '0.0.0.0';
   const server = createAppServer();
 
+  server.on('error', (err) => {
+    if (err && err.code === 'EADDRINUSE') {
+      console.log(`Kill Stale Games webapp is already running on port ${port}.`);
+      process.exit(0);
+    }
+    console.error(`Failed to start webapp server: ${err.message}`);
+    process.exit(1);
+  });
+
   server.listen(port, host, () => {
     const urls = getLanUrls(port);
     console.log('Kill Stale Games webapp is running:');

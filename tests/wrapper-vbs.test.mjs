@@ -4,13 +4,19 @@ import { describe, it } from 'node:test';
 import {
   BAT_PATH,
   START_WEBAPP_BAT_PATH,
+  START_WEBAPP_HIDDEN_VBS_PATH,
   VBS_PATH,
   runWrapperScenario,
 } from './helpers/sandbox.mjs';
 
 describe('Windows .bat and .vbs Task Scheduler wrappers', () => {
   it('batch and VBS files use CRLF line endings and no headless 60s timeout', () => {
-    for (const filePath of [BAT_PATH, VBS_PATH, START_WEBAPP_BAT_PATH]) {
+    for (const filePath of [
+      BAT_PATH,
+      VBS_PATH,
+      START_WEBAPP_BAT_PATH,
+      START_WEBAPP_HIDDEN_VBS_PATH,
+    ]) {
       const content = fs.readFileSync(filePath, 'utf8');
       assert.ok(content.includes('\r\n'), `${filePath} should use CRLF`);
       assert.equal(

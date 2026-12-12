@@ -7,13 +7,15 @@ A Windows Task Scheduler utility and local webapp that force-closes watched game
 Zero third-party dependencies (requires Node.js):
 
 ```bash
-npm start      # Launch the local webapp (http://localhost:8787 + home Wi-Fi LAN URL)
-npm run scan   # Run a safe dry-run scan (lists matches & candidates without killing anything)
-npm run check  # Run one full enforcement check
-npm test       # Run the automated test suite (node:test)
+npm start              # Launch the local webapp (http://localhost:8787 + home Wi-Fi LAN URL)
+npm run autostart:install  # Add hidden auto-start shortcut to Windows Startup folder
+npm run autostart:remove   # Remove Windows Startup shortcut
+npm run scan           # Run a safe dry-run scan (lists matches & candidates without killing anything)
+npm run check          # Run one full enforcement check
+npm test               # Run the automated test suite (node:test)
 ```
 
-You can also double-click `start_webapp.bat` to launch the local webapp.
+You can also double-click `start_webapp.bat` (visible console) or `start_webapp_hidden.vbs` (hidden background).
 
 ## Features
 

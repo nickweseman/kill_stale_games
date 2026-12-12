@@ -55,5 +55,22 @@
     "Dumb Ways to Build.exe",
     "Unrailed2.exe"
   ],
-  "customIgnored": []
+  "customIgnored": [
+    "GameInputRedistService.exe",
+    "XboxService.exe",
+    "DefenderSessionHelper.exe",
+    "GameInputRawInputProxy.exe",
+    "CrossDeviceService.exe",
+    "WidgetBoard.exe",
+    "PolyLensProcessWatchdog.exe",
+    "LegacyHost.exe",
+    "PolyLensCallControlApp.exe",
+    "Greenshot.exe",
+    "ChatGPT.exe",
+    "codex.exe",
+    "EpicOnlineServicesUserHelper.exe",
+    "OneDrive.Sync.Service.exe",
+    "ActionsServer.exe",
+    "EdgeGameAssist.exe"
+  ]
 }

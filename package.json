@@ -8,6 +8,9 @@
     "start": "node src/server.mjs",
     "check": "node src/cli.mjs",
     "scan": "node src/cli.mjs --dry-run --source manual-scan",
+    "autostart:install": "node scripts/autostart.mjs install",
+    "autostart:remove": "node scripts/autostart.mjs remove",
+    "autostart:status": "node scripts/autostart.mjs status",
     "test": "node --test \"tests/**/*.test.mjs\""
   }
 }

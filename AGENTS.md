@@ -23,15 +23,15 @@ The work goes in phases; do one phase at a time and stop for the user's check.
     5 toggleable built-in ignore categories (Windows system + `C:\Windows\` path rule, Sunshine/streaming,
     game launchers/stores, browsers/chat, utilities/drivers) plus a custom ignore list and a hardcoded
     non-killable safety blocklist (`PROTECTED_PROCESSES`).
-  - Added a zero-dependency local webapp (`src/server.mjs` + `public/`, launched via `npm start` or
-    `start_webapp.bat`) for managing watched games, reviewing candidates, scanning live processes,
-    adjusting filters/settings, and viewing kill history.
+  - Added a zero-dependency local webapp (`src/server.mjs` + `public/`, launched via `npm start`,
+    `start_webapp.bat`, or hidden at Windows login via `start_webapp_hidden.vbs` + Startup shortcut)
+    for managing watched games, reviewing candidates, scanning live processes, adjusting filters/settings,
+    and viewing kill history.
 
 ### Waiting on the user
 
-- Review Phase 2 changes, try the local webapp (`start_webapp.bat` or `npm start` → `http://localhost:8787`),
-  and let us know if any extra background apps should be added to the built-in ignore filters or if the
-  webapp should auto-start at Windows login via Task Scheduler / Startup folder.
+- Try the local webapp (`http://localhost:8787` or home Wi-Fi LAN IP) and let us know if any extra
+  background apps should be added to the built-in ignore filters.
 
 ## Layout
 
@@ -40,7 +40,8 @@ The work goes in phases; do one phase at a time and stop for the user's check.
   log file, and propagates its exit code via `WScript.Quit`.
 - `kill_processes.bat`: thin CRLF shim locating `node.exe` (`PATH` or `C:\Program Files\nodejs\node.exe`)
   and running `src/cli.mjs` with no 60-second timeout.
-- `start_webapp.bat`: 1-click launcher for `src/server.mjs`.
+- `start_webapp.bat` / `start_webapp_hidden.vbs`: 1-click and hidden Windows Startup launchers for `src/server.mjs`.
+- `scripts/autostart.mjs`: manages the Windows Startup folder shortcut (`npm run autostart:install` / `autostart:remove` / `autostart:status`).
 - `config.json`: editable JSON configuration (`watchlist`, `targetUser`, `thresholdMinutes`, `keepLogDays`,
   `serverPort`, `bindHost`, `filterCategories`, `customIgnored`). Git-tracked.
 - `data/state.json`: runtime state (`lastRun`, `candidates`, `liveProcesses`, `killHistory`). Git-ignored.
