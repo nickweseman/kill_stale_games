@@ -1,0 +1,10 @@
+{
+  "name": "kill-stale-games",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Windows Task Scheduler utility that terminates stale game processes running longer than 180 minutes.",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.mjs\""
+  }
+}
