@@ -297,6 +297,11 @@ export function createAppServer({
         }
 
         const outcome = killProcess(pid);
+        let errorMsg = outcome?.error || null;
+        if (!outcome?.ok && errorMsg && /access is denied/i.test(errorMsg)) {
+          errorMsg = `${errorMsg} (Run install_elevated_autostart.bat or start_webapp_admin.bat as Administrator to force-kill processes in NickRemote's session.)`;
+        }
+
         const prevState = loadState(statePath);
         const killEntry = {
           timestamp: new Date(nowFn()).toISOString(),
@@ -308,23 +313,109 @@ export function createAppServer({
             : null,
           source: 'webapp-manual',
           ok: Boolean(outcome?.ok),
-          error: outcome?.error || null,
+          error: errorMsg,
         };
         const nextLive = outcome?.ok
           ? (prevState.liveProcesses || []).filter((p) => p.pid !== pid)
           : prevState.liveProcesses || [];
+        const nextOther = outcome?.ok
+          ? (prevState.otherUserWatched || []).filter((p) => p.pid !== pid)
+          : prevState.otherUserWatched || [];
         const nextState = saveState(
           {
             ...prevState,
             liveProcesses: nextLive,
+            otherUserWatched: nextOther,
             killHistory: [killEntry, ...(prevState.killHistory || [])].slice(0, 200),
           },
           statePath,
         );
         sendJson(res, outcome?.ok ? 200 : 500, {
           ok: Boolean(outcome?.ok),
-          error: outcome?.error || null,
+          error: errorMsg,
           kill: killEntry,
+          state: nextState,
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/kill-all') {
+        const body = await readJsonBody(req);
+        const targets = Array.isArray(body.targets) ? body.targets : [];
+        if (targets.length === 0) {
+          sendJson(res, 400, { ok: false, error: 'No target processes provided.' });
+          return;
+        }
+
+        const prevState = loadState(statePath);
+        const targetUser = loadConfig(configPath).targetUser;
+        const nowIso = new Date(nowFn()).toISOString();
+        const killedPids = new Set();
+        const results = [];
+
+        for (const t of targets) {
+          const pid = Number(t?.pid);
+          const name = typeof t?.name === 'string' ? t.name.trim() : '';
+          if (!Number.isInteger(pid) || pid <= 0) continue;
+
+          if (pid === selfPid || isProtectedProcess(name)) {
+            results.push({
+              timestamp: nowIso,
+              name: name || `PID ${pid}`,
+              pid,
+              owner: targetUser,
+              elapsedMinutes: Number.isFinite(Number(t?.elapsedMinutes))
+                ? Number(t.elapsedMinutes)
+                : null,
+              source: 'webapp-manual-all',
+              ok: false,
+              error: `Refused to terminate protected process "${name || pid}".`,
+            });
+            continue;
+          }
+
+          const outcome = killProcess(pid);
+          let errorMsg = outcome?.error || null;
+          if (!outcome?.ok && errorMsg && /access is denied/i.test(errorMsg)) {
+            errorMsg = `${errorMsg} (Run install_elevated_autostart.bat or start_webapp_admin.bat as Administrator to force-kill processes in NickRemote's session.)`;
+          }
+          if (outcome?.ok) killedPids.add(pid);
+
+          results.push({
+            timestamp: nowIso,
+            name: name || `PID ${pid}`,
+            pid,
+            owner: targetUser,
+            elapsedMinutes: Number.isFinite(Number(t?.elapsedMinutes))
+              ? Number(t.elapsedMinutes)
+              : null,
+            source: 'webapp-manual-all',
+            ok: Boolean(outcome?.ok),
+            error: errorMsg,
+          });
+        }
+
+        const nextState = saveState(
+          {
+            ...prevState,
+            liveProcesses: (prevState.liveProcesses || []).filter((p) => !killedPids.has(p.pid)),
+            otherUserWatched: (prevState.otherUserWatched || []).filter(
+              (p) => !killedPids.has(p.pid),
+            ),
+            killHistory: [...results, ...(prevState.killHistory || [])].slice(0, 200),
+          },
+          statePath,
+        );
+
+        const killedCount = results.filter((r) => r.ok).length;
+        const failedCount = results.length - killedCount;
+        const firstError = results.find((r) => !r.ok)?.error || null;
+        sendJson(res, failedCount > 0 && killedCount === 0 ? 500 : 200, {
+          ok: failedCount === 0,
+          killedCount,
+          failedCount,
+          error: firstError,
+          results,
           state: nextState,
         });
         return;

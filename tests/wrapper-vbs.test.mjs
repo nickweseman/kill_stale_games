@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   BAT_PATH,
+  INSTALL_ELEVATED_BAT_PATH,
+  START_WEBAPP_ADMIN_BAT_PATH,
   START_WEBAPP_BAT_PATH,
   START_WEBAPP_HIDDEN_VBS_PATH,
   VBS_PATH,
@@ -15,6 +17,8 @@ describe('Windows .bat and .vbs Task Scheduler wrappers', () => {
       BAT_PATH,
       VBS_PATH,
       START_WEBAPP_BAT_PATH,
+      START_WEBAPP_ADMIN_BAT_PATH,
+      INSTALL_ELEVATED_BAT_PATH,
       START_WEBAPP_HIDDEN_VBS_PATH,
     ]) {
       const content = fs.readFileSync(filePath, 'utf8');

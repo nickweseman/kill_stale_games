@@ -160,6 +160,30 @@ describe('local webapp HTTP server & API', () => {
     assert.match(killProtected.json.error, /protected/i);
   });
 
+  it('force-kills single other-user watched PID and batch kill-all while still protecting sunshine.exe', async () => {
+    killedPids.length = 0;
+
+    // Kill PID 7005 (in otherUserWatched) and confirm it is removed immediately
+    const killOther = await req('POST', '/api/kill', { pid: 7005, name: 'Pikuniku.exe', elapsedMinutes: 10 });
+    assert.equal(killOther.status, 200);
+    assert.equal(killOther.json.ok, true);
+    assert.deepEqual(killedPids, [7005]);
+    assert.equal(killOther.json.state.otherUserWatched.some((p) => p.pid === 7005), false);
+
+    // Batch kill-all kills Cuphead (7004) but refuses sunshine.exe (7003)
+    const killAll = await req('POST', '/api/kill-all', {
+      targets: [
+        { pid: 7004, name: 'Cuphead.exe', elapsedMinutes: 5 },
+        { pid: 7003, name: 'sunshine.exe', elapsedMinutes: 500 },
+      ],
+    });
+    assert.equal(killAll.status, 200);
+    assert.equal(killAll.json.killedCount, 1);
+    assert.equal(killAll.json.failedCount, 1);
+    assert.deepEqual(killedPids, [7005, 7004]);
+    assert.equal(killAll.json.state.liveProcesses.some((p) => p.pid === 7004), false);
+  });
+
   it('updates settings and filter category toggles', async () => {
     const patch = await req('PATCH', '/api/settings', {
       thresholdMinutes: 150,

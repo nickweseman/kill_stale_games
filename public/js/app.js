@@ -123,11 +123,19 @@
 
     const candidates = Object.values(state.candidates || {});
     const liveActive = (state.liveProcesses || []).filter((p) => p.status !== 'ignored');
+    const otherWatchedCount = (state.otherUserWatched || []).length;
+    const totalRunningBadge = runningWatched.length + otherWatchedCount;
 
     const runningBadge = document.getElementById('badge-running');
-    runningBadge.textContent = String(runningWatched.length);
+    runningBadge.textContent = String(totalRunningBadge);
     runningBadge.className = `badge ${
-      staleCount > 0 ? 'badge-red' : runningWatched.length > 0 ? 'badge-green' : ''
+      staleCount > 0
+        ? 'badge-red'
+        : runningWatched.length > 0
+          ? 'badge-green'
+          : otherWatchedCount > 0
+            ? 'badge-amber'
+            : ''
     }`;
 
     document.getElementById('badge-candidates').textContent = String(candidates.length);
@@ -181,7 +189,7 @@
                       ${renderProgressBar(elapsed, config.thresholdMinutes)}
                     </div>
                     <div class="item-actions">
-                      <button type="button" class="btn btn-danger btn-sm" data-action="live-kill" data-pid="${p.pid}" data-name="${esc(p.name)}" data-elapsed="${elapsed}">Kill PID</button>
+                      <button type="button" class="btn btn-danger btn-sm" data-action="live-kill" data-pid="${p.pid}" data-name="${esc(p.name)}" data-elapsed="${elapsed}">Force Kill</button>
                     </div>
                   </div>
                 `;
@@ -194,27 +202,38 @@
         ? ''
         : `
           <section class="card">
-            <h2>Watched Games Running Under Other Accounts (${otherUserWatched.length})</h2>
-            <p class="card-desc">
-              These match your watchlist, but are running under a different Windows user than <strong>${esc(config.targetUser)}</strong> so scheduled checks will <strong>not</strong> auto-kill them.
-            </p>
+            <div class="toolbar">
+              <div>
+                <h2 style="margin:0">Watched Games Under Other / Unknown Accounts (${otherUserWatched.length})</h2>
+                <p class="card-desc" style="margin:4px 0 0">
+                  These match your watchlist, but their owner could not be verified as <strong>${esc(config.targetUser)}</strong> (scheduled checks won't auto-kill them; if the webapp isn't running as Administrator, another session's games appear here as "Unknown user").
+                </p>
+              </div>
+              <button type="button" class="btn btn-danger btn-sm" data-action="kill-all-other">Force Kill All (${otherUserWatched.length})</button>
+            </div>
             <div class="item-list">
               ${otherUserWatched
-                .map(
-                  (p) => `
+                .map((p) => {
+                  const elapsed = p.elapsedMinutes ?? 0;
+                  const ownerLabel = p.owner || 'Unknown user (needs Admin)';
+                  return `
                     <div class="item-row item-row-other-user">
                       <div class="item-info">
                         <div>
                           <span class="exe-name">${esc(p.name)}</span>
-                          <span class="pill pill-muted">${esc(p.owner || 'Other user')} · ${esc(formatDuration(p.elapsedMinutes))}</span>
+                          <span class="pill pill-amber">${esc(ownerLabel)} · ${esc(formatDuration(elapsed))}</span>
                         </div>
                         <div class="item-meta">
                           PID ${p.pid}${p.windowTitle ? ` · Window: "${esc(p.windowTitle)}"` : ''}${p.executablePath ? ` · ${esc(p.executablePath)}` : ''}
                         </div>
+                        ${renderProgressBar(elapsed, config.thresholdMinutes)}
+                      </div>
+                      <div class="item-actions">
+                        <button type="button" class="btn btn-danger btn-sm" data-action="live-kill" data-pid="${p.pid}" data-name="${esc(p.name)}" data-elapsed="${elapsed}">Force Kill</button>
                       </div>
                     </div>
-                  `,
-                )
+                  `;
+                })
                 .join('')}
             </div>
           </section>
@@ -222,10 +241,15 @@
 
     return `
       <section class="card">
-        <h2>Running Watchlist Games (${running.length})</h2>
-        <p class="card-desc">
-          Shows any watched game running under <strong>${esc(config.targetUser)}</strong> immediately — even before it reaches the ${config.thresholdMinutes}-minute auto-kill limit.
-        </p>
+        <div class="toolbar">
+          <div>
+            <h2 style="margin:0">Running Watchlist Games (${running.length})</h2>
+            <p class="card-desc" style="margin:4px 0 0">
+              Shows any watched game running under <strong>${esc(config.targetUser)}</strong> immediately — even before it reaches the ${config.thresholdMinutes}-minute auto-kill limit.
+            </p>
+          </div>
+          ${running.length > 0 ? `<button type="button" class="btn btn-danger btn-sm" data-action="kill-all-running">Force Kill All (${running.length})</button>` : ''}
+        </div>
         ${runningRows}
       </section>
       ${otherUserSection}
@@ -333,7 +357,7 @@
                     : `Auto-kills in ${formatDuration(config.thresholdMinutes - elapsed)}`;
                   liveMeta = `<div class="item-meta">PID ${live.pid} · ${esc(countdown)}</div>${renderProgressBar(elapsed, config.thresholdMinutes)}`;
                   if (live.status !== 'protected') {
-                    killBtn = `<button type="button" class="btn btn-danger btn-sm" data-action="live-kill" data-pid="${live.pid}" data-name="${esc(live.name)}" data-elapsed="${elapsed}">Kill PID</button>`;
+                    killBtn = `<button type="button" class="btn btn-danger btn-sm" data-action="live-kill" data-pid="${live.pid}" data-name="${esc(live.name)}" data-elapsed="${elapsed}">Force Kill</button>`;
                   }
                 }
                 return `
@@ -440,7 +464,7 @@
                     <div class="item-actions">
                       ${canWatch ? `<button type="button" class="btn btn-green btn-sm" data-action="live-watch" data-name="${esc(p.name)}">+ Watch</button>` : ''}
                       ${canIgnore ? `<button type="button" class="btn btn-secondary btn-sm" data-action="live-ignore" data-name="${esc(p.name)}">Ignore</button>` : ''}
-                      ${canKill ? `<button type="button" class="btn btn-danger btn-sm" data-action="live-kill" data-pid="${p.pid}" data-name="${esc(p.name)}" data-elapsed="${p.elapsedMinutes ?? ''}">Kill PID</button>` : ''}
+                      ${canKill ? `<button type="button" class="btn btn-danger btn-sm" data-action="live-kill" data-pid="${p.pid}" data-name="${esc(p.name)}" data-elapsed="${p.elapsedMinutes ?? ''}">Force Kill</button>` : ''}
                     </div>
                   </div>
                 `;
@@ -710,7 +734,25 @@
         });
         app.data.state = res.state;
         render();
-        toast(`Terminated "${name}" (PID ${pid}).`);
+        toast(`Force-killed "${name}" (PID ${pid}).`);
+      } else if (action === 'kill-all-running' || action === 'kill-all-other') {
+        const list =
+          action === 'kill-all-running'
+            ? getRunningWatched()
+            : app.data?.state?.otherUserWatched || [];
+        if (list.length === 0) return;
+        const label = list.map((p) => p.name).join(', ');
+        if (!confirm(`Force-close ${list.length} running game(s) right now?\n\n${label}`)) return;
+        const res = await api('POST', '/api/kill-all', {
+          targets: list.map((p) => ({
+            pid: p.pid,
+            name: p.name,
+            elapsedMinutes: p.elapsedMinutes,
+          })),
+        });
+        app.data.state = res.state;
+        render();
+        toast(`Force-killed ${res.killedCount} game(s).`);
       }
     } catch (err) {
       toast(err.message, true);

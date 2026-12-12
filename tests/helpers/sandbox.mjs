@@ -9,6 +9,8 @@ export const REPO_ROOT = path.resolve(__dirname, '..', '..');
 export const BAT_PATH = path.join(REPO_ROOT, 'kill_processes.bat');
 export const VBS_PATH = path.join(REPO_ROOT, 'kill_processes_wrapper.vbs');
 export const START_WEBAPP_BAT_PATH = path.join(REPO_ROOT, 'start_webapp.bat');
+export const START_WEBAPP_ADMIN_BAT_PATH = path.join(REPO_ROOT, 'start_webapp_admin.bat');
+export const INSTALL_ELEVATED_BAT_PATH = path.join(REPO_ROOT, 'install_elevated_autostart.bat');
 export const START_WEBAPP_HIDDEN_VBS_PATH = path.join(REPO_ROOT, 'start_webapp_hidden.vbs');
 
 export function makeTempDir(prefix = 'ksg-test-') {

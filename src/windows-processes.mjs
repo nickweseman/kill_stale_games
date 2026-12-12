@@ -127,6 +127,12 @@ foreach ($gp in (Get-Process -ErrorAction SilentlyContinue)) {
 $warnings = New-Object System.Collections.Generic.List[string]
 $items = New-Object System.Collections.Generic.List[object]
 
+$isElevated = $false
+try {
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    $isElevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+} catch {}
+
 $procOwners = @{}
 $sessionOwners = @{}
 try {
@@ -136,6 +142,7 @@ try {
     $warnings.Add("WTS owner lookup unavailable ($($_.Exception.Message)).")
 }
 
+$unknownOwnerCount = 0
 try {
     $cimProcs = Get-CimInstance -ClassName Win32_Process -Filter 'SessionId > 0' -ErrorAction Stop
     foreach ($p in $cimProcs) {
@@ -146,6 +153,8 @@ try {
             $ownerStr = $procOwners[$pidInt]
         } elseif ($sessionOwners.ContainsKey($sessInt)) {
             $ownerStr = $sessionOwners[$sessInt]
+        } else {
+            $unknownOwnerCount++
         }
 
         $startIso = $null
@@ -168,6 +177,9 @@ try {
             executablePath = if ($p.ExecutablePath) { [string]$p.ExecutablePath } else { $null }
             windowTitle    = $winTitle
         })
+    }
+    if (-not $isElevated -and $unknownOwnerCount -gt 0) {
+        $warnings.Add("Webapp is running without Administrator privileges ($unknownOwnerCount process(es) in other Windows sessions show unknown user and cannot be force-killed). Run install_elevated_autostart.bat once to enable elevated auto-start.")
     }
 } catch {
     $warnings.Add("CIM Win32_Process query unavailable ($($_.Exception.Message)); fell back to Get-Process without cross-user owner details.")
