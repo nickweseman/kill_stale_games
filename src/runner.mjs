@@ -71,6 +71,7 @@ export function runCheck({
     totalProcessesScanned: evaluation.summary.totalProcessesScanned,
     targetUserProcesses: evaluation.summary.targetUserProcesses,
     watchedRunning: evaluation.summary.watchedRunning,
+    otherUserWatchedCount: evaluation.summary.otherUserWatchedCount,
     staleWatchedCount: evaluation.summary.staleWatchedCount,
     killedCount: killResults.filter((k) => k.ok).length,
     failedKillCount: killResults.filter((k) => !k.ok).length,

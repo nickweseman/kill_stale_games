@@ -310,9 +310,13 @@ export function createAppServer({
           ok: Boolean(outcome?.ok),
           error: outcome?.error || null,
         };
+        const nextLive = outcome?.ok
+          ? (prevState.liveProcesses || []).filter((p) => p.pid !== pid)
+          : prevState.liveProcesses || [];
         const nextState = saveState(
           {
             ...prevState,
+            liveProcesses: nextLive,
             killHistory: [killEntry, ...(prevState.killHistory || [])].slice(0, 200),
           },
           statePath,

@@ -11,6 +11,7 @@ export function createEmptyState() {
     lastRun: null,
     candidates: {},
     liveProcesses: [],
+    otherUserWatched: [],
     killHistory: [],
   };
 }
@@ -27,6 +28,7 @@ export function cleanState(raw) {
         ? { ...raw.candidates }
         : {},
     liveProcesses: Array.isArray(raw.liveProcesses) ? raw.liveProcesses : [],
+    otherUserWatched: Array.isArray(raw.otherUserWatched) ? raw.otherUserWatched : [],
     killHistory: Array.isArray(raw.killHistory) ? raw.killHistory.slice(0, MAX_KILL_HISTORY) : [],
   };
 }
@@ -99,6 +101,7 @@ export function mergeRunIntoState(prevState, { evaluation, killResults, runMeta,
     lastRun: runMeta,
     candidates: nextCandidates,
     liveProcesses: evaluation.liveTargetProcesses,
+    otherUserWatched: evaluation.otherUserWatched || [],
     killHistory: [...newKills, ...state.killHistory].slice(0, MAX_KILL_HISTORY),
   };
 }

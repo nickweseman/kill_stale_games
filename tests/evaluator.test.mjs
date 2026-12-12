@@ -60,6 +60,29 @@ describe('evaluator core logic (all Phase 1 quirks fixed)', () => {
       res.watchedUnderThreshold.map((p) => p.pid).sort((a, b) => a - b),
       [104, 106],
     );
+    // Watched game owned by another user is reported separately and NEVER killed
+    assert.deepEqual(
+      res.otherUserWatched.map((p) => ({ pid: p.pid, name: p.name, owner: p.owner })),
+      [{ pid: 105, name: 'Cuphead.exe', owner: 'GAMINGPC\\nickw' }],
+    );
+  });
+
+  it('detects watched games immediately at 0 minutes elapsed without waiting for threshold', () => {
+    const cfg = createDefaultConfig();
+    const res = evaluateProcesses({
+      config: cfg,
+      nowMs: NOW,
+      selfPid: 99999,
+      processes: [
+        { pid: 801, name: 'Rayman Legends.exe', owner: 'PC\\NickRemote', startTime: minsAgo(0) },
+      ],
+    });
+
+    assert.equal(res.toKill.length, 0);
+    assert.equal(res.watchedUnderThreshold.length, 1);
+    assert.equal(res.watchedUnderThreshold[0].elapsedMinutes, 0);
+    assert.equal(res.summary.watchedRunning, 1);
+    assert.equal(res.liveTargetProcesses[0].status, 'watched');
   });
 
   it('auto-detects unrecognized NickRemote processes >= 180 min as candidates while filtering system/Sunshine/launchers/browsers/utilities', () => {

@@ -38,6 +38,20 @@ describe('local webapp HTTP server & API', () => {
       startTime: minsAgo(500),
       executablePath: 'C:\\Program Files\\Sunshine\\sunshine.exe',
     },
+    {
+      pid: 7004,
+      name: 'Cuphead.exe',
+      owner: 'PC\\NickRemote',
+      startTime: minsAgo(5),
+      executablePath: 'D:\\Games\\Cuphead\\Cuphead.exe',
+    },
+    {
+      pid: 7005,
+      name: 'Pikuniku.exe',
+      owner: 'PC\\nickw',
+      startTime: minsAgo(10),
+      executablePath: 'D:\\Games\\Pikuniku\\Pikuniku.exe',
+    },
   ];
 
   before(async () => {
@@ -94,6 +108,17 @@ describe('local webapp HTTP server & API', () => {
     assert.equal(scan.status, 200);
     assert.equal(scan.json.ok, true);
     assert.equal(killedPids.length, 0);
+    // Immediately detects freshly started watched game (5 min < 180 min) and other-user watched game
+    assert.equal(scan.json.runMeta.watchedRunning, 1);
+    assert.equal(scan.json.runMeta.otherUserWatchedCount, 1);
+    assert.ok(
+      scan.json.state.liveProcesses.some(
+        (p) => p.name === 'Cuphead.exe' && p.status === 'watched' && p.elapsedMinutes === 5,
+      ),
+    );
+    assert.ok(
+      scan.json.state.otherUserWatched.some((p) => p.name === 'Pikuniku.exe' && p.pid === 7005),
+    );
 
     const specialName = "Tom & Jerry's (Deluxe) #1 100%!.exe";
     assert.ok(scan.json.state.candidates[specialName.toLowerCase()]);

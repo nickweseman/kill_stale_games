@@ -41,6 +41,7 @@ export function evaluateProcesses({ processes, config, nowMs = Date.now(), selfP
   const toKill = [];
   const blockedKills = [];
   const watchedUnderThreshold = [];
+  const otherUserWatched = [];
   const candidates = [];
   const liveTargetProcesses = [];
 
@@ -50,19 +51,28 @@ export function evaluateProcesses({ processes, config, nowMs = Date.now(), selfP
     if (!name || !Number.isInteger(pid) || pid <= 0) continue;
 
     const ownerUser = extractUsername(proc.owner);
-    if (!targetUserLower || ownerUser !== targetUserLower) continue;
-
     const elapsedMinutes = computeElapsedMinutes(proc.startTime, nowMs);
     const lowerName = name.toLowerCase();
     const baseRecord = {
       pid,
       name,
-      owner: proc.owner,
+      owner: proc.owner || null,
       executablePath: proc.executablePath || null,
       windowTitle: proc.windowTitle || null,
       startTime: proc.startTime || null,
       elapsedMinutes,
     };
+
+    if (!targetUserLower || ownerUser !== targetUserLower) {
+      if (watchlistMap.has(lowerName)) {
+        otherUserWatched.push({
+          ...baseRecord,
+          status: 'other-user-watched',
+          reason: `Running under ${proc.owner || 'unknown user'} (not ${config.targetUser}; will not be auto-killed)`,
+        });
+      }
+      continue;
+    }
 
     if (watchlistMap.has(lowerName)) {
       if (isProtectedProcess(lowerName) || pid === selfPid) {
@@ -134,16 +144,20 @@ export function evaluateProcesses({ processes, config, nowMs = Date.now(), selfP
     return (b.elapsedMinutes ?? -1) - (a.elapsedMinutes ?? -1);
   });
 
+  otherUserWatched.sort((a, b) => (b.elapsedMinutes ?? -1) - (a.elapsedMinutes ?? -1));
+
   return {
     toKill,
     blockedKills,
     watchedUnderThreshold,
+    otherUserWatched,
     candidates,
     liveTargetProcesses,
     summary: {
       totalProcessesScanned: (processes || []).length,
       targetUserProcesses: liveTargetProcesses.length,
       watchedRunning: toKill.length + watchedUnderThreshold.length + blockedKills.length,
+      otherUserWatchedCount: otherUserWatched.length,
       staleWatchedCount: toKill.length,
       candidateCount: candidates.length,
       blockedKillCount: blockedKills.length,

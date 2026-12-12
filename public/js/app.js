@@ -1,6 +1,6 @@
 (() => {
   const app = {
-    tab: 'candidates',
+    tab: 'running',
     searchWatchlist: '',
     showIgnoredLive: false,
     busy: false,
@@ -76,15 +76,41 @@
     document.getElementById('btn-enforce').disabled = flag;
   }
 
+  function getRunningWatched() {
+    if (!app.data) return [];
+    const { config, state } = app.data;
+    const watchSet = new Set((config.watchlist || []).map((n) => n.toLowerCase()));
+    return (state.liveProcesses || [])
+      .filter((p) => p.status !== 'protected' && watchSet.has(p.name.toLowerCase()))
+      .sort((a, b) => (b.elapsedMinutes ?? -1) - (a.elapsedMinutes ?? -1));
+  }
+
+  function renderProgressBar(elapsedMinutes, thresholdMinutes) {
+    if (elapsedMinutes == null || !thresholdMinutes) return '';
+    const pct = Math.max(2, Math.min(100, Math.round((elapsedMinutes / thresholdMinutes) * 100)));
+    const cls =
+      elapsedMinutes >= thresholdMinutes
+        ? 'progress-stale'
+        : pct >= 75
+          ? 'progress-warn'
+          : '';
+    return `<div class="progress-track" title="${pct}% of ${thresholdMinutes}m limit"><div class="progress-fill ${cls}" style="width:${pct}%"></div></div>`;
+  }
+
   function renderHeader() {
     if (!app.data) return;
     const { config, state } = app.data;
     const last = state.lastRun;
+    const runningWatched = getRunningWatched();
+    const staleCount = runningWatched.filter(
+      (p) => (p.elapsedMinutes ?? 0) >= config.thresholdMinutes,
+    ).length;
+
     const lastText = last
       ? `Last ${last.source} ${formatTimeAgo(last.timestamp)} (${last.targetUserProcesses} ${config.targetUser} procs, ${last.durationMs}ms)`
       : 'No scan yet — click Scan Now';
     document.getElementById('status-line').textContent =
-      `Account: ${config.targetUser} · Limit: ${config.thresholdMinutes}m · ${lastText}`;
+      `Account: ${config.targetUser} · Limit: ${config.thresholdMinutes}m · Running watched: ${runningWatched.length} · ${lastText}`;
 
     const banner = document.getElementById('warning-banner');
     const warnings = last?.warnings || [];
@@ -97,6 +123,13 @@
 
     const candidates = Object.values(state.candidates || {});
     const liveActive = (state.liveProcesses || []).filter((p) => p.status !== 'ignored');
+
+    const runningBadge = document.getElementById('badge-running');
+    runningBadge.textContent = String(runningWatched.length);
+    runningBadge.className = `badge ${
+      staleCount > 0 ? 'badge-red' : runningWatched.length > 0 ? 'badge-green' : ''
+    }`;
+
     document.getElementById('badge-candidates').textContent = String(candidates.length);
     document.getElementById('badge-watchlist').textContent = String((config.watchlist || []).length);
     document.getElementById('badge-live').textContent = String(liveActive.length);
@@ -104,6 +137,99 @@
     document.querySelectorAll('.tab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === app.tab);
     });
+  }
+
+  function renderRunning() {
+    const { config, state } = app.data;
+    const running = getRunningWatched();
+    const otherUserWatched = state.otherUserWatched || [];
+
+    const runningRows =
+      running.length === 0
+        ? `<div class="empty-state">
+            No watched games are currently running under <strong>${esc(config.targetUser)}</strong>.<br />
+            Click <strong>Scan Now</strong> anytime — watched games appear here immediately as soon as they start (no need to wait ${config.thresholdMinutes} minutes).
+          </div>`
+        : `<div class="item-list">
+            ${running
+              .map((p) => {
+                const elapsed = p.elapsedMinutes ?? 0;
+                const isStale = elapsed >= config.thresholdMinutes;
+                const remaining = config.thresholdMinutes - elapsed;
+                const countdownText = isStale
+                  ? `OVERDUE by ${formatDuration(elapsed - config.thresholdMinutes)} — ready to kill`
+                  : `Auto-kills in ${formatDuration(remaining)}`;
+                const pill = isStale
+                  ? `<span class="pill pill-red">STALE · ${esc(formatDuration(elapsed))}</span>`
+                  : `<span class="pill pill-green">RUNNING · ${esc(formatDuration(elapsed))}</span>`;
+                const meta = [
+                  `PID ${p.pid}`,
+                  countdownText,
+                  p.windowTitle ? `Window: "${esc(p.windowTitle)}"` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return `
+                  <div class="item-row ${isStale ? 'item-row-stale' : 'item-row-running'}">
+                    <div class="item-info">
+                      <div>
+                        <span class="exe-name">${esc(p.name)}</span>
+                        ${pill}
+                      </div>
+                      <div class="item-meta">${meta}</div>
+                      ${p.executablePath ? `<div class="item-meta">${esc(p.executablePath)}</div>` : ''}
+                      ${renderProgressBar(elapsed, config.thresholdMinutes)}
+                    </div>
+                    <div class="item-actions">
+                      <button type="button" class="btn btn-danger btn-sm" data-action="live-kill" data-pid="${p.pid}" data-name="${esc(p.name)}" data-elapsed="${elapsed}">Kill PID</button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>`;
+
+    const otherUserSection =
+      otherUserWatched.length === 0
+        ? ''
+        : `
+          <section class="card">
+            <h2>Watched Games Running Under Other Accounts (${otherUserWatched.length})</h2>
+            <p class="card-desc">
+              These match your watchlist, but are running under a different Windows user than <strong>${esc(config.targetUser)}</strong> so scheduled checks will <strong>not</strong> auto-kill them.
+            </p>
+            <div class="item-list">
+              ${otherUserWatched
+                .map(
+                  (p) => `
+                    <div class="item-row item-row-other-user">
+                      <div class="item-info">
+                        <div>
+                          <span class="exe-name">${esc(p.name)}</span>
+                          <span class="pill pill-muted">${esc(p.owner || 'Other user')} · ${esc(formatDuration(p.elapsedMinutes))}</span>
+                        </div>
+                        <div class="item-meta">
+                          PID ${p.pid}${p.windowTitle ? ` · Window: "${esc(p.windowTitle)}"` : ''}${p.executablePath ? ` · ${esc(p.executablePath)}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                  `,
+                )
+                .join('')}
+            </div>
+          </section>
+        `;
+
+    return `
+      <section class="card">
+        <h2>Running Watchlist Games (${running.length})</h2>
+        <p class="card-desc">
+          Shows any watched game running under <strong>${esc(config.targetUser)}</strong> immediately — even before it reaches the ${config.thresholdMinutes}-minute auto-kill limit.
+        </p>
+        ${runningRows}
+      </section>
+      ${otherUserSection}
+    `;
   }
 
   function renderCandidates() {
@@ -182,6 +308,8 @@
     });
     const visible = filter ? sorted.filter((name) => name.toLowerCase().includes(filter)) : sorted;
 
+    const runningCount = sorted.filter((name) => liveByKey.has(name.toLowerCase())).length;
+
     const listHtml =
       visible.length === 0
         ? `<div class="empty-state">No watched games match "${esc(app.searchWatchlist)}".</div>`
@@ -190,20 +318,36 @@
               .map((name) => {
                 const live = liveByKey.get(name.toLowerCase());
                 let statusPill = '';
+                let rowClass = '';
+                let liveMeta = '';
+                let killBtn = '';
                 if (live) {
-                  const isStale = (live.elapsedMinutes ?? 0) >= config.thresholdMinutes;
+                  const elapsed = live.elapsedMinutes ?? 0;
+                  const isStale = elapsed >= config.thresholdMinutes;
+                  rowClass = isStale ? 'item-row-stale' : 'item-row-running';
                   statusPill = isStale
-                    ? `<span class="pill pill-red">STALE · ${esc(formatDuration(live.elapsedMinutes))}</span>`
-                    : `<span class="pill pill-green">RUNNING · ${esc(formatDuration(live.elapsedMinutes))}</span>`;
+                    ? `<span class="pill pill-red">STALE · ${esc(formatDuration(elapsed))}</span>`
+                    : `<span class="pill pill-green">RUNNING · ${esc(formatDuration(elapsed))}</span>`;
+                  const countdown = isStale
+                    ? `Overdue by ${formatDuration(elapsed - config.thresholdMinutes)}`
+                    : `Auto-kills in ${formatDuration(config.thresholdMinutes - elapsed)}`;
+                  liveMeta = `<div class="item-meta">PID ${live.pid} · ${esc(countdown)}</div>${renderProgressBar(elapsed, config.thresholdMinutes)}`;
+                  if (live.status !== 'protected') {
+                    killBtn = `<button type="button" class="btn btn-danger btn-sm" data-action="live-kill" data-pid="${live.pid}" data-name="${esc(live.name)}" data-elapsed="${elapsed}">Kill PID</button>`;
+                  }
                 }
                 return `
-                  <div class="item-row">
+                  <div class="item-row ${rowClass}">
                     <div class="item-info">
-                      <span class="exe-name">${esc(name)}</span>
-                      ${statusPill}
+                      <div>
+                        <span class="exe-name">${esc(name)}</span>
+                        ${statusPill}
+                      </div>
+                      ${liveMeta}
                     </div>
                     <div class="item-actions">
-                      <button type="button" class="btn btn-danger btn-sm" data-action="watchlist-remove" data-name="${esc(name)}">Remove</button>
+                      ${killBtn}
+                      <button type="button" class="btn btn-secondary btn-sm" data-action="watchlist-remove" data-name="${esc(name)}">Remove</button>
                     </div>
                   </div>
                 `;
@@ -232,7 +376,10 @@
 
       <section class="card">
         <div class="toolbar">
-          <h2 style="margin:0">Watched Games (${config.watchlist.length})</h2>
+          <h2 style="margin:0">
+            Watched Games (${config.watchlist.length})
+            ${runningCount > 0 ? `<span class="pill pill-green">${runningCount} running now</span>` : ''}
+          </h2>
           <input
             type="search"
             id="input-search-watch"
@@ -462,7 +609,8 @@
     if (!app.data) return;
     renderHeader();
     const view = document.getElementById('view');
-    if (app.tab === 'candidates') view.innerHTML = renderCandidates();
+    if (app.tab === 'running') view.innerHTML = renderRunning();
+    else if (app.tab === 'candidates') view.innerHTML = renderCandidates();
     else if (app.tab === 'watchlist') view.innerHTML = renderWatchlist();
     else if (app.tab === 'live') view.innerHTML = renderLive();
     else view.innerHTML = renderSettings();
@@ -484,9 +632,14 @@
       app.data.config = res.config;
       app.data.state = res.state;
       render();
-      toast(
-        `Scan done: ${res.runMeta.targetUserProcesses} ${res.config.targetUser} processes, ${res.runMeta.candidateCount} new candidate(s).`,
-      );
+      const parts = [
+        `${res.runMeta.watchedRunning} watched running${res.runMeta.staleWatchedCount ? ` (${res.runMeta.staleWatchedCount} stale)` : ''}`,
+        `${res.runMeta.candidateCount} candidate(s)`,
+      ];
+      if (res.runMeta.otherUserWatchedCount > 0) {
+        parts.push(`${res.runMeta.otherUserWatchedCount} watched on another account`);
+      }
+      toast(`Scan done: ${parts.join(', ')}.`);
     } catch (err) {
       toast(err.message, true);
     } finally {
