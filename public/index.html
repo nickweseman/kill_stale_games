@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kill Stale Games</title>
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="topbar-main">
+          <div>
+            <h1>Kill Stale Games</h1>
+            <p class="subtitle" id="status-line">Loading status…</p>
+          </div>
+          <div class="topbar-actions">
+            <button type="button" class="btn btn-secondary" id="btn-scan">Scan Now</button>
+            <button type="button" class="btn btn-danger" id="btn-enforce">Run Check &amp; Kill</button>
+          </div>
+        </div>
+        <div id="warning-banner" class="warning-banner hidden"></div>
+      </header>
+
+      <nav class="tabs" aria-label="Views">
+        <button type="button" class="tab active" data-tab="candidates">
+          Candidates <span class="badge badge-amber" id="badge-candidates">0</span>
+        </button>
+        <button type="button" class="tab" data-tab="watchlist">
+          Watchlist <span class="badge" id="badge-watchlist">0</span>
+        </button>
+        <button type="button" class="tab" data-tab="live">
+          Live <span class="badge" id="badge-live">0</span>
+        </button>
+        <button type="button" class="tab" data-tab="settings">
+          Filters &amp; Settings
+        </button>
+      </nav>
+
+      <main id="view" class="view"></main>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <script src="/js/app.js"></script>
+  </body>
+</html>

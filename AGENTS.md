@@ -1,129 +1,114 @@
 # AGENTS.md
 
 Kill Stale Games (`kill_stale_games`, local folder `kill_processes`): a Windows Task Scheduler utility
-that checks a watchlist of game executables and force-closes any running 180 minutes or longer under
-the `NickRemote` Windows account. A VBScript wrapper runs the batch checker hidden, writes timestamped
-logs into `kill_processes_logs/`, and prunes logs older than 7 days.
+and local webapp that terminates stale games running 180+ minutes under `NickRemote`, auto-detects
+unrecognized long-running games, and lets the user manage the watchlist and ignore filters from any
+browser on the PC or home Wi-Fi. Zero external npm dependencies.
 
 The work goes in phases; do one phase at a time and stop for the user's check.
 
 ## Status
 
-- Phase 1 (project structure, agent docs, unit tests, Git/GitHub setup; **no behavior changes**): done.
-  - `kill_processes.bat` and `kill_processes_wrapper.vbs` are untouched from the original working scripts
-    so the existing Windows Task Scheduler job keeps running with zero behavioral drift.
-  - Added `AGENTS.md`, `CLAUDE.md`, `README.md`, `docs/how-it-works.md`, `package.json`, `.gitignore`,
-    `.gitattributes`, and automated tests in `tests/`.
-  - Initialized Git on branch `master` linked to `https://github.com/nickweseman/kill_stale_games`.
-- Phase 2 (refactoring, config extraction, quirk fixes): not started.
+- Phase 1 (project structure, agent docs, baseline tests, Git/GitHub setup; no behavior changes): done.
+- Phase 2 (modernize to Node.js `.mjs` core + local webapp + auto-detection + fix all 10 Phase 1 quirks): done.
+  - Replaced legacy `.bat` loop with a fast Node.js core (`src/`) + single-call PowerShell CIM query
+    (`src/windows-processes.mjs`), keeping `kill_processes_wrapper.vbs` and `kill_processes.bat` at the
+    exact same paths so Windows Task Scheduler works with zero manual task edits.
+  - Extracted all settings and the 41-game watchlist into `config.json` (git-tracked) and runtime state
+    (`candidates`, `liveProcesses`, `killHistory`, `lastRun`) into `data/state.json` (git-ignored).
+  - Fixed all 10 documented Phase 1 quirks: multi-day elapsed-time wraparound, per-user owner & multi-instance
+    matching, 41x sequential PowerShell spawns, dead `else` branch, 60-second headless `timeout`, hardcoded
+    config, locale-dependent AM/PM parsing, legacy parent-folder log pruning, and wrapper exit code propagation.
+  - Added auto-detection for unrecognized `NickRemote` processes running >= `thresholdMinutes`, with
+    5 toggleable built-in ignore categories (Windows system + `C:\Windows\` path rule, Sunshine/streaming,
+    game launchers/stores, browsers/chat, utilities/drivers) plus a custom ignore list and a hardcoded
+    non-killable safety blocklist (`PROTECTED_PROCESSES`).
+  - Added a zero-dependency local webapp (`src/server.mjs` + `public/`, launched via `npm start` or
+    `start_webapp.bat`) for managing watched games, reviewing candidates, scanning live processes,
+    adjusting filters/settings, and viewing kill history.
 
 ### Waiting on the user
 
-- Review Phase 1 docs, tests, and repo layout.
-- Decide which Phase 2 improvements to prioritize (see Open items below and `docs/how-it-works.md`):
-  - Extract configuration (game list, threshold minutes, target username, log retention) into a standalone
-    config file so adding/removing games is a one-line edit.
-  - Refactor `kill_processes.bat` into PowerShell (`.ps1`) or Node.js while keeping `kill_processes_wrapper.vbs`
-    (or a compatible shim) at the same path for Task Scheduler.
-  - Fix the documented Phase 1 quirks (multi-day elapsed time bug, 41 sequential PowerShell spawns,
-    per-user process lookup, 60-second end wait, exit code propagation).
+- Review Phase 2 changes, try the local webapp (`start_webapp.bat` or `npm start` → `http://localhost:8787`),
+  and let us know if any extra background apps should be added to the built-in ignore filters or if the
+  webapp should auto-start at Windows login via Task Scheduler / Startup folder.
 
 ## Layout
 
-- `kill_processes_wrapper.vbs`: Task Scheduler entrypoint. Resolves its own directory dynamically, ensures
-  `kill_processes_logs/` exists, prunes old `kill_process_*.log` files (`KEEP_DAYS = 7`), and executes
-  `kill_processes.bat` hidden with stdout/stderr redirected to a timestamped log file.
-- `kill_processes.bat`: core checker/killer script. Loops over 41 hardcoded game executables, queries
-  start time via PowerShell `Get-Process`, computes elapsed minutes, kills matches >= 180 minutes for
-  `USERNAME eq NickRemote` via `taskkill`, then waits 60 seconds via `timeout`.
-- `kill_processes_logs/`: runtime log files (`kill_process_YYYYMMDD_HHMMSS.log`), git-ignored.
-- `docs/how-it-works.md`: execution flow, pinned Phase 1 settings, full watchlist, quoting rules, and
-  known quirks/bugs. **Read it before editing either script.**
-- `tests/`: automated tests using Node's built-in `node:test` runner (`npm test`).
-  - `tests/helpers/sandbox.mjs`: isolated temp-dir harness that compiles tiny `.exe` stubs
-    (`powershell.exe`, `taskkill.exe`, `timeout.exe`) via Windows' built-in `csc.exe` and prepends
-    them to `PATH` so tests run the real scripts without touching live processes or real logs.
-  - `tests/script-integrity.test.mjs`: validates syntax invariants, watchlist parsing, no duplicates,
-    `.exe` extensions, balanced quotes, CRLF line endings, and pinned Phase 1 constants.
-  - `tests/kill-processes-bat.test.mjs`: runs the real `kill_processes.bat` under mocked commands to test
-    threshold boundaries, AM/PM & midnight math, spaced filenames, `taskkill` arguments, and documented quirks.
-  - `tests/wrapper-vbs.test.mjs`: runs the real `kill_processes_wrapper.vbs` via `cscript.exe` against a
-    stub batch file to verify log creation, stdout+stderr capture, spaces in paths, and 7-day pruning rules.
-- `README.md`: user-facing overview, usage, and phase history.
-- `CLAUDE.md`: points to `@AGENTS.md`.
-- `package.json`: defines `npm test` (zero external dependencies).
-- `.gitignore` / `.gitattributes`: excludes runtime logs and enforces CRLF for Windows `.bat`/`.vbs`/`.ps1`
-  files and LF for docs/JS/JSON.
-
-## How the script works
-
-1. Windows Task Scheduler launches `kill_processes_wrapper.vbs` from this folder.
-2. `kill_processes_wrapper.vbs` computes `SCRIPT_DIR` from `WScript.ScriptFullName`, creates
-   `kill_processes_logs\` if needed, prunes `kill_process_*.log` files older than 7 days in
-   `kill_processes_logs\`, `SCRIPT_DIR`, and `SCRIPT_DIR`'s parent folder, then runs:
-   `cmd /c """""<SCRIPT_DIR>\kill_processes.bat"" >> ""<logFile>"" 2>&1"""` hidden and waits for exit.
-3. `kill_processes.bat` iterates `for %%P in (%processList%)`:
-   - Strips surrounding quotes from `%%P` into `!processName!`.
-   - Calls PowerShell `Get-Process -Name '%%~nP' | Select-Object -First 1 StartTime` formatted as
-     `MM/dd/yyyy hh:mm:ss tt`.
-   - If a timestamp is returned, calls PowerShell again for current `HH mm ss`, converts 12-hour start
-     time to 24-hour minutes (using `1!VAR!-100` to avoid octal parsing of `08`/`09`), adds `1440` if
-     negative, and runs `taskkill /F /FI "USERNAME eq NickRemote" /IM "!processName!"` when
-     `elapsedMinutes >= 180`.
-   - Ends with `timeout /t 60 /nobreak >nul`.
+- `kill_processes_wrapper.vbs`: Task Scheduler entrypoint (kept at original path). Creates
+  `kill_processes_logs/`, runs `kill_processes.bat` hidden with stdout+stderr redirected to a timestamped
+  log file, and propagates its exit code via `WScript.Quit`.
+- `kill_processes.bat`: thin CRLF shim locating `node.exe` (`PATH` or `C:\Program Files\nodejs\node.exe`)
+  and running `src/cli.mjs` with no 60-second timeout.
+- `start_webapp.bat`: 1-click launcher for `src/server.mjs`.
+- `config.json`: editable JSON configuration (`watchlist`, `targetUser`, `thresholdMinutes`, `keepLogDays`,
+  `serverPort`, `bindHost`, `filterCategories`, `customIgnored`). Git-tracked.
+- `data/state.json`: runtime state (`lastRun`, `candidates`, `liveProcesses`, `killHistory`). Git-ignored.
+- `kill_processes_logs/`: timestamped run logs (`kill_process_YYYYMMDD_HHMMSS.log`). Git-ignored.
+- `src/`:
+  - `filters.mjs`: hardcoded `PROTECTED_PROCESSES` safety blocklist + 5 built-in ignore categories +
+    `classifyIgnoredProcess()`.
+  - `config.mjs`: load/validate/atomic-save `config.json`, `normalizeProcessName()` (safely preserves
+    spaces, hyphens, apostrophes, `&`, parens, brackets, `%`, `!`, Unicode; strips pasted quotes/paths),
+    watchlist & customIgnored helpers.
+  - `state.mjs`: load/atomic-save `data/state.json`, candidate merging & kill history retention (newest 200).
+  - `evaluator.mjs`: pure process matcher (owner check, full multi-day UTC elapsed minutes, multi-instance
+    PID handling, precedence: watchlist → protected/ignored → candidate).
+  - `windows-processes.mjs`: single PowerShell 5.1 native WTS (`WTSEnumerateProcessesW` + session
+    fallback) + CIM `Win32_Process` (`SessionId > 0`) + `MainWindowTitle` UTF-8 JSON snapshot (~585ms)
+    with graceful `Get-Process` fallback, safe kill-by-integer-PID (`taskkill /F /PID`), and
+    `kill_processes_logs/` log pruner.
+  - `runner.mjs`: orchestrates scheduled checks and dry-run scans, formats human-readable log reports.
+  - `cli.mjs`: CLI entrypoint (`--dry-run`, `--source <name>`).
+  - `server.mjs`: zero-dependency `node:http` server serving `public/` and JSON API (`/api/*`).
+- `public/`: dark-mode, phone-friendly webapp (`index.html`, `css/app.css`, `js/app.js`). Uses delegated
+  event handlers and `esc()` escaping everywhere (never inline `onclick` with process names).
+- `docs/how-it-works.md`: technical architecture, API reference, special-character safety, filter rules,
+  and Phase 1 → Phase 2 changelog. **Read before changing core behavior.**
+- `tests/`: `node:test` unit, integration, HTTP API, and wrapper tests (`npm test`).
 
 ## Working rules
 
 - Ask before deviating from what the user asked for in the current phase.
 - **Task Scheduler stability.** Windows Task Scheduler points directly to `kill_processes_wrapper.vbs`
-  in this local folder (`kill_processes`). Do not rename, move, or change how `kill_processes_wrapper.vbs`
-  is invoked unless the user explicitly approves updating the scheduled task.
-- **Live process safety.** Never run real `taskkill` against live processes from tests or ad-hoc verification.
-  All execution tests must run in isolated temporary directories with stubbed commands ahead of `System32`
-  on `PATH` (see `tests/helpers/sandbox.mjs`).
-- **Editing the watchlist (Phase 1 `.bat` format).**
-  - Process names containing spaces MUST be enclosed in double quotes inside `set "processList=..."`.
-  - Every entry must end with `.exe` and be unique (case-insensitive).
-  - Keep CRLF (`\r\n`) line endings on `*.bat` and `*.vbs` files (batch parsing can misbehave with LF).
-- **Tests.** Run `npm test` before calling work done. Add tests for any new behavior, config option, or
-  bug fix. When a Phase 1 quirk is intentionally fixed in Phase 2, update the corresponding test and
-  `docs/how-it-works.md` in the same change.
-- **Logs & privacy.** Never commit `kill_processes_logs/` or `*.log` files. Do not commit personal paths,
-  credentials, or unrelated host details.
+  in this local folder (`kill_processes`). Keep that entrypoint path and contract intact unless the user
+  explicitly approves updating the scheduled task.
+- **Live process safety.**
+  - Never run real `taskkill` against live user processes from tests or ad-hoc checks. All tests must use
+    dependency-injected mock process/kill adapters in isolated temp directories.
+  - Never remove `sunshine.exe` or core Windows processes from `PROTECTED_PROCESSES` in `src/filters.mjs`.
+  - Always terminate processes by validated integer **PID**, never by interpolating executable filenames
+    into a shell command string.
+- **Spaces & special characters in game names.**
+  - Game executables frequently contain spaces, hyphens, apostrophes, `&`, parentheses, `%`, `!`, or Unicode.
+  - Pass process names in JSON request bodies (never URL path segments), store them as JSON strings,
+    escape all HTML output with `esc()`, and use `data-*` attributes + delegated listeners (no inline `onclick`).
+- **Line endings.** Keep CRLF (`\r\n`) on `*.bat` and `*.vbs` files (enforced by `.gitattributes` and
+  verified by `tests/wrapper-vbs.test.mjs`).
+- **Tests.** Run `npm test` before calling work done. Add tests for any new filter rule, API endpoint, or bug fix.
+- **Logs & privacy.** Never commit `kill_processes_logs/`, `data/`, or `*.log` files.
 - **Git.** Branch `master` (the user prefers it over `main`), remote `origin` →
   `https://github.com/nickweseman/kill_stale_games`. Commit and push finished, tested work.
 
 ## Environment
 
-- Windows 11. `cmd.exe`, Windows PowerShell 5.1, Windows Script Host (`wscript.exe` / `cscript.exe`).
-- Node.js 26 LTS (`C:\Program Files\nodejs`) and npm. No `npm install` is required — `npm test` uses
-  Node's built-in `node:test` runner with zero third-party packages.
-- If `node` or `npm` is not found in an already-open shell, prefix PATH:
+- Windows 11. Node.js 26 LTS (`C:\Program Files\nodejs`), npm, Windows PowerShell 5.1, `cmd.exe`, WSH.
+- Zero third-party npm packages — `npm test`, `npm start`, `npm run scan`, and `npm run check` all run
+  directly on Node.js built-ins with no `npm install`.
+- If `node` or `npm` is missing from PATH in an existing shell:
   - Git Bash: `export PATH="/c/Program Files/nodejs:$PATH"`
   - PowerShell: `$env:Path = "C:\Program Files\nodejs;$env:Path"`
-- Shells: Claude Code runs Git Bash (forward slashes; `&&` works). Windows PowerShell 5.1 has no `&&`;
-  use `;` and check `$LASTEXITCODE`.
+- Shells: Claude Code runs Git Bash (`&&` works). Windows PowerShell 5.1 has no `&&`; use `;` and check `$LASTEXITCODE`.
 - Running the test suite: `npm test` (note: `tests/wrapper-vbs.test.mjs` invokes `cscript.exe`, which
-  reads Windows Script Host settings from `HKCU` and may fail with `Access is denied` inside a
-  registry-restricted sandbox; it passes in a normal Windows shell).
+  reads WSH settings from `HKCU` and may fail with `Access is denied` inside a registry-restricted sandbox;
+  it passes in a normal Windows shell).
+- Note on privilege level: `WTSEnumerateProcessesW` resolves exact per-PID owners when elevated / under
+  Task Scheduler, and falls back to `WTSQuerySessionInformationW` per-session owners when launched
+  non-elevated from another account (so `start_webapp.bat` can still inspect `NickRemote`'s session).
 
-## Open items (Phase 2 candidates)
+## Decided: do not raise again
 
-Documented in detail in `docs/how-it-works.md` (all preserved intentionally in Phase 1):
-
-1. **Multi-day elapsed-time wraparound:** `kill_processes.bat` parses `startDate` into a variable and
-   never uses it, so a process open 24h–26h59m computes `0–179` minutes and is skipped until hour 27.
-2. **Per-user mismatch & multi-instance blind spot:** `Get-Process -Name ... | Select-Object -First 1`
-   inspects the first matching process across all users/instances, while `taskkill` filters by
-   `USERNAME eq NickRemote`.
-3. **Slow startup (41+ PowerShell launches):** spawning `powershell.exe` once per watched process (plus a
-   second time per running process for `Get-Date`) makes every run slow even when no games are running.
-4. **Unreachable `else` branch:** `for /f` skips blank lines from PowerShell when a process is not running,
-   so the `"is not currently running"` log branch (lines 94–96) never executes.
-5. **Headless 60-second `timeout`:** `timeout /t 60 /nobreak >nul` runs even when launched invisibly by
-   `kill_processes_wrapper.vbs`.
-6. **Hardcoded configuration:** game list, 180-minute limit, `NickRemote` username, and 7-day retention
-   are embedded in `.bat`/`.vbs` instead of a dedicated config file.
-7. **Wrapper exit code & parent-folder log pruning:** `kill_processes_wrapper.vbs` discards the batch
-   exit code and still scans its parent directory for legacy `kill_process_*.log` files.
-8. **Locale-sensitive time parsing:** `ToString('MM/dd/yyyy hh:mm:ss tt')` assumes `AM`/`PM` strings.
+- Local-only webapp hosted on this PC (no Netlify deploy / no cloud sync / no login needed; zero Netlify credits).
+- Auto-detection pre-filters all 5 categories by default (Windows system, Sunshine/streaming, game launchers/stores,
+  browsers/chat, background utilities/drivers), with per-category toggles and custom ignore overrides in the UI.
+- Node.js (`.mjs`) core + single PowerShell process-query helper launched by the existing `kill_processes_wrapper.vbs`.

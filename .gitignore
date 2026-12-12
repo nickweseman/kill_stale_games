@@ -1,4 +1,5 @@
 kill_processes_logs/
+data/
 *.log
 node_modules/
 .idea/

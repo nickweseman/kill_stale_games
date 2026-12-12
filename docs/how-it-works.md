@@ -1,141 +1,91 @@
-# How Kill Stale Games Works
+# How Kill Stale Games Works (Phase 2)
 
-Technical reference for `kill_processes_wrapper.vbs` and `kill_processes.bat` as of **Phase 1** (exact original behavior preserved). Read this before modifying either script.
+Technical reference for the modernized Node.js core, Windows process adapter, auto-detection filter engine, local webapp, and Task Scheduler shims. Read this before modifying core behavior.
 
-## Execution contract (Task Scheduler)
+## Architecture overview
 
-Windows Task Scheduler invokes `kill_processes_wrapper.vbs` directly from the local `kill_processes` folder.
+```
+Windows Task Scheduler
+  └─ kill_processes_wrapper.vbs   (hidden, logs stdout+stderr to kill_processes_logs/, propagates exit code)
+       └─ kill_processes.bat      (finds node.exe in PATH or C:\Program Files\nodejs\node.exe)
+            └─ src/cli.mjs
+                 └─ src/runner.mjs ──► src/windows-processes.mjs (1 PowerShell CIM query + kill by PID)
+                      ├─ reads  config.json
+                      ├─ writes data/state.json (candidates, liveProcesses, killHistory, lastRun)
+                      └─ prunes kill_processes_logs/kill_process_*.log (> keepLogDays)
 
-| Setting | Value | Where defined |
+Local Webapp (start_webapp.bat or npm start)
+  └─ src/server.mjs (node:http on 0.0.0.0:8787)
+       ├─ serves public/ (index.html, css/app.css, js/app.js)
+       └─ exposes /api/* reading/writing config.json + data/state.json and triggering scans/enforcement
+```
+
+## Configuration & runtime data
+
+| File | Tracked in Git? | Purpose |
 | --- | --- | --- |
-| Entrypoint | `kill_processes_wrapper.vbs` | Task Scheduler action |
-| Core script | `kill_processes.bat` (same folder as `.vbs`) | `kill_processes_wrapper.vbs` line 37 |
-| Log directory | `kill_processes_logs\` (next to `.vbs`) | `kill_processes_wrapper.vbs` line 16 |
-| Log filename | `kill_process_YYYYMMDD_HHMMSS.log` | `kill_processes_wrapper.vbs` lines 22–26 |
-| Log retention | `7` days (`KEEP_DAYS = 7`) | `kill_processes_wrapper.vbs` line 6 |
-| Watchlist size | `41` executables | `kill_processes.bat` line 5 |
-| Stale threshold | `180` minutes (`>= 180`) | `kill_processes.bat` line 87 |
-| Target user filter | `USERNAME eq NickRemote` | `kill_processes.bat` line 90 |
-| End-of-script wait | `60` seconds (`timeout /t 60 /nobreak`) | `kill_processes.bat` line 102 |
+| `config.json` | Yes | Watchlist (41 default games), `targetUser` (`NickRemote`), `thresholdMinutes` (`180`), `keepLogDays` (`7`), `serverPort` (`8787`), `bindHost` (`0.0.0.0`), `filterCategories`, `customIgnored`. |
+| `data/state.json` | No | `lastRun` metadata, `candidates` map (auto-detected unrecognized games), `liveProcesses` snapshot, `killHistory` (newest 200). |
+| `kill_processes_logs/kill_process_YYYYMMDD_HHMMSS.log` | No | Timestamped output captured by `kill_processes_wrapper.vbs`. Pruned automatically to `keepLogDays`. |
 
-## Step-by-step flow
+Both `config.json` and `data/state.json` are written atomically (`write temp file` + `fs.renameSync`) so concurrent scheduled runs and webapp edits cannot corrupt files.
 
-### 1. `kill_processes_wrapper.vbs`
+## Process evaluation & auto-detection rules (`src/evaluator.mjs` & `src/filters.mjs`)
 
-1. Resolves `SCRIPT_DIR` via `objFSO.GetParentFolderName(WScript.ScriptFullName)` so relative paths work regardless of the current working directory.
-2. Creates `<SCRIPT_DIR>\kill_processes_logs` if it does not exist.
-3. Formats a local timestamp as `YYYYMMDD_HHMMSS` and builds `logFile = <logDir>\kill_process_<timestamp>.log`.
-4. Calls `PruneLogs` on three directories:
-   - `logDir` (`<SCRIPT_DIR>\kill_processes_logs`)
-   - `SCRIPT_DIR`
-   - Parent of `SCRIPT_DIR` (legacy cleanup for logs written before the script was moved into its own folder)
-   - A file is deleted only if all three conditions hold:
-     1. Filename starts with `kill_process_` (case-insensitive)
-     2. Extension is `log` (case-insensitive)
-     3. `DateLastModified < Now - 7`
-   - Collects matching paths first, then deletes with `On Error Resume Next` so locked/vanished files do not abort the run.
-5. Runs `kill_processes.bat` hidden (`intWindowStyle = 0`) and synchronously (`bWaitOnReturn = True`):
-   ```vbscript
-   objShell.Run "cmd /c """"" & SCRIPT_DIR & "\kill_processes.bat"" >> """ & logFile & """ 2>&1""", 0, True
-   ```
-   The extra outer quotes around the `cmd /c` command string are required because `cmd /c` strips the first and last quote when a command contains multiple quoted segments (e.g., paths with spaces).
+For every running Windows process owned by `config.targetUser` (matched case-insensitively on the bare username after `DOMAIN\`):
 
-### 2. `kill_processes.bat`
+1. **Exact watchlist match** (case-insensitive on `.exe` filename):
+   - If the process name is in `PROTECTED_PROCESSES` (`sunshine.exe`, `explorer.exe`, `svchost.exe`, `csrss.exe`, etc.) or matches `process.pid`: **never killed** (recorded in `blockedKills` + warning).
+   - Else if `elapsedMinutes >= thresholdMinutes`: queued in `toKill` and terminated strictly by **integer PID** (`taskkill.exe /F /PID <pid>`).
+   - Else: recorded as `watched` (under threshold).
+2. **Ignored / system filter** (only checked when NOT in `watchlist`, so watched entries like `Launcher.exe` always take precedence):
+   - `PROTECTED_PROCESSES`
+   - `config.customIgnored`
+   - Enabled `BUILTIN_FILTER_CATEGORIES` (all 5 enabled by default, toggleable in the webapp):
+     - `windows`: core Windows process names **plus** any executable located under `C:\Windows\`, Microsoft Shared, or Windows Defender paths.
+     - `streaming`: `sunshine.exe`, `moonlight.exe`, `parsec.exe`, virtual display / ViGEm helpers.
+     - `launchers`: Steam, Epic Games, Playnite, EA, Ubisoft, Battle.net, GOG, Xbox app, Riot, Rockstar, Prism, CurseForge, Overwolf, WeMod.
+     - `browsers`: Chrome, Edge, Firefox, Brave, Opera, Vivaldi, Arc, Discord, Slack, Teams, Spotify, messaging apps.
+     - `utilities`: OneDrive, Dropbox, GPU overlays (NVIDIA/AMD/Intel), peripheral apps (G Hub, Synapse, iCUE, SteelSeries), controller tools (DS4Windows, JoyToKey, reWASD), audio/streaming helpers, shells/runtimes (`cmd.exe`, `powershell.exe`, `node.exe`, etc.).
+3. **Auto-detected candidate**:
+   - Any remaining unrecognized `targetUser` process with `elapsedMinutes >= thresholdMinutes` is added/updated in `data/state.json` under `candidates` (recording `executablePath`, `windowTitle`, `firstSeen`, `lastSeen`, `maxElapsedMinutes`, `lastPid`, `currentlyRunning`).
+   - Unrecognized processes under `thresholdMinutes` are still shown in the webapp's **Live** tab so you can watch or ignore them early.
 
-1. Enables delayed expansion (`setlocal enabledelayedexpansion`) and defines `processList` on line 5.
-2. Iterates `for %%P in (%processList%)`:
-   - Strips quotes from `%%P` into `!processName!`.
-   - Logs `Checking process: !processName!`.
-   - Runs PowerShell to inspect the first matching process by basename (`%%~nP`, i.e., without `.exe`):
-     ```powershell
-     (Get-Process -Name '<basename>' -ErrorAction SilentlyContinue | Select-Object -First 1 StartTime | ForEach-Object { $_.StartTime.ToString('MM/dd/yyyy hh:mm:ss tt') } | Out-String).Trim()
-     ```
-   - Because `for /f` ignores blank lines, the loop body runs only when PowerShell returns a non-empty timestamp.
-3. For a running process:
-   - Splits `startTime` into `startDate`, `startClock` (`hh:mm:ss`), and `startAPM` (`AM`/`PM`).
-   - Calls PowerShell again to read current 24-hour time: `Get-Date -Format "HH mm ss" | Out-String`.
-   - Converts `startHourStr`, `startMinuteStr`, `currentHourStr`, `currentMinuteStr` to integers using `1!VAR!-100` so leading zeros (`08`, `09`) are not treated as invalid octal literals by `set /a`.
-   - Converts 12-hour `startHour` to 24-hour:
-     - `PM` and `< 12` → `startHour += 12`
-     - `AM` and `== 12` → `startHour = 0`
-   - Computes:
-     ```bat
-     startTotalMinutes = (startHour * 60) + startMinute
-     currentTotalMinutes = (currentHour * 60) + currentMinute
-     elapsedMinutes = currentTotalMinutes - startTotalMinutes
-     if elapsedMinutes < 0: elapsedMinutes += 1440
-     ```
-   - If `elapsedMinutes >= 180`:
-     ```bat
-     taskkill /F /FI "USERNAME eq NickRemote" /IM "!processName!"
-     ```
-4. Logs `The window will close in 60 seconds...` and runs `timeout /t 60 /nobreak >nul`.
+## Safe handling of spaces & special characters
 
-## Current watchlist (41 executables)
+Game executables routinely contain spaces, hyphens, apostrophes, `&`, parentheses, brackets, `%`, `!`, and Unicode (e.g. `Duck Detective - The Ghost of Glamping.exe`, `Tom & Jerry's (Deluxe) #1 100%!.exe`). Every layer protects these characters:
 
-Entries containing spaces must stay wrapped in double quotes in `kill_processes.bat`:
+- **Config (`src/config.mjs`):** Stored as JSON strings (never space-delimited). `normalizeProcessName()` preserves all legal Windows filename characters, auto-appends `.exe`, strips accidental outer quotes, extracts the filename if a full Windows path is pasted, and rejects illegal Windows filename chars (`< > : " / \ | ? *`) and control characters.
+- **Process query (`src/windows-processes.mjs`):** Single PowerShell invocation outputs UTF-8 JSON (`ConvertTo-Json -Compress`) so spaces, quotes, and Unicode survive losslessly.
+- **Termination:** Always passes a validated positive integer PID to `taskkill.exe /F /PID <pid>` — executable names are never interpolated into a shell command.
+- **HTTP API (`src/server.mjs`):** Add/remove/ignore/watch endpoints accept `{ "name": "..." }` in the JSON request body (never URL path segments), avoiding `%`, `#`, `&`, `?`, `+` routing pitfalls.
+- **Web UI (`public/js/app.js`):** All dynamic text is HTML-escaped via `esc()`. Action buttons use `data-action` and `data-name` attributes handled by delegated listeners (zero inline `onclick` string interpolation).
 
-- `TMNT.exe`
-- `yuzu.exe`
-- `Goat2.exe`
-- `Goat2-Win64-Shipping.exe`
-- `hollow_knight.exe`
-- `ItTakesTwo.exe`
-- `MovingOut.exe`
-- `mo2.exe`
-- `Ryujinx.exe`
-- `"Overcooked All You Can Eat.exe"`
-- `Launcher.exe`
-- `Sackboy.exe`
-- `Sackboy-Win64-Shipping.exe`
-- `Scarab.exe`
-- `CosmicShake.exe`
-- `yuzu_ea.exe`
-- `yuzu_ea-cmd.exe`
-- `yuzu-cmd.exe`
-- `yuzu-room.exe`
-- `Untitled.exe`
-- `Pikuniku.exe`
-- `HenryStickmin.exe`
-- `Cuphead.exe`
-- `"Rayman Legends.exe"`
-- `"Tools Up Ultimate Edition.exe"`
-- `PizzaTower.exe`
-- `DeathSquared.exe`
-- `Brokgame.exe`
-- `CakeBash_Win64_Steam.exe`
-- `"Boomerang Fu.exe"`
-- `castle.exe`
-- `DELTARUNE.exe`
-- `UnrailedGame.exe`
-- `BrokChristmas.exe`
-- `"Duck Detective - The Ghost of Glamping.exe"`
-- `"Duck Detective - The Secret Salami.exe"`
-- `HogwartsLegacy.exe`
-- `BlueysQuest.exe`
-- `"Project biscuits.exe"`
-- `"Dumb Ways to Build.exe"`
-- `Unrailed2.exe`
+## Local HTTP API (`src/server.mjs`)
 
-## Known quirks & bugs (preserved in Phase 1, candidates for Phase 2)
+| Method & Path | Purpose |
+| --- | --- |
+| `GET /api/status` | Returns `config`, `state`, `filterCategories`, `protectedProcesses`, and `networkUrls`. |
+| `POST /api/scan` | Runs a safe dry-run scan (`dryRun: true`) and refreshes live processes & candidates. |
+| `POST /api/enforce` | Runs a live check (`dryRun: false`) and terminates any stale watched games. |
+| `POST /api/watchlist` | Body `{ name }`: adds game to watchlist (rejects protected processes). |
+| `POST /api/watchlist/remove` | Body `{ name }`: removes game from watchlist. |
+| `POST /api/candidates/watch` | Body `{ name }`: promotes candidate to watchlist and removes from `candidates`. |
+| `POST /api/candidates/ignore` | Body `{ name }`: moves candidate to `customIgnored` and removes from `candidates`. |
+| `POST /api/candidates/dismiss` | Body `{ name }`: removes candidate from `state.candidates` without ignoring permanently. |
+| `POST /api/ignored` / `/remove` | Body `{ name }`: adds or removes a custom ignored process name. |
+| `PATCH /api/settings` | Updates `targetUser`, `thresholdMinutes`, `keepLogDays`, and/or `filterCategories`. |
+| `POST /api/kill` | Body `{ pid, name, elapsedMinutes? }`: manual kill by integer PID (refuses protected/self). |
 
-1. **Multi-day elapsed-time wraparound (`kill_processes.bat` lines 31–81):**
-   `startDate` is parsed but never compared against today's date. Elapsed time is effectively computed modulo 24 hours (`1440` minutes), so a process running for 24h–26h59m computes `0–179` minutes and will not be killed until it crosses 27h.
-2. **Owner mismatch & multi-instance blind spot (`kill_processes.bat` lines 22, 90):**
-   `Get-Process -Name ... | Select-Object -First 1 StartTime` reads the first matching process regardless of Windows user, whereas `taskkill` only terminates processes owned by `NickRemote`. If another user owns the first matching PID (or a second instance exists), elapsed time may be read from the wrong process or fail to read `StartTime` without elevation.
-3. **High process-spawn overhead (`kill_processes.bat` lines 22, 48):**
-   Spawns `powershell.exe` once per entry (41 times) plus a second `powershell.exe` per running game for `Get-Date`. Replacing with a single PowerShell run would cut runtime from ~20+ seconds to under 1 second.
-4. **Dead `else` branch (`kill_processes.bat` lines 22, 94–96):**
-   When a process is not running, PowerShell prints an empty line. `for /f` skips empty lines, so the `else` branch (`Process !processName! is not currently running...`) never runs.
-5. **Unconditional 60-second `timeout` (`kill_processes.bat` lines 101–102):**
-   Useful when double-clicking the `.bat` manually, but unnecessary when invoked headless by `kill_processes_wrapper.vbs` (either holds the hidden `cmd.exe` open for 60 seconds or exits early if stdin is redirected).
-6. **Hardcoded settings (`kill_processes.bat` & `kill_processes_wrapper.vbs`):**
-   Watchlist, 180-minute threshold, `NickRemote` username, and 7-day log retention are embedded in script source rather than a config file.
-7. **Generic process names (`kill_processes.bat` line 5):**
-   `Launcher.exe` and `Untitled.exe` are broad names (mitigated somewhat by the `USERNAME eq NickRemote` filter on `taskkill`, though still worth noting when reviewing what might get killed).
-8. **Locale-dependent AM/PM parsing (`kill_processes.bat` lines 22, 62–68):**
-   Assumes `ToString('MM/dd/yyyy hh:mm:ss tt')` produces `AM`/`PM` (US English locale). Using ISO-8601 or epoch timestamps avoids locale fragility.
-9. **Parent-folder log pruning (`kill_processes_wrapper.vbs` line 32):**
-   `PruneLogs objFSO.GetParentFolderName(SCRIPT_DIR)` scans the parent directory on every run for legacy logs.
-10. **Exit code not propagated (`kill_processes_wrapper.vbs` line 37):**
-    `objShell.Run`'s return code is ignored, so Task Scheduler always sees exit code `0` even if `kill_processes.bat` fails.
+## Phase 1 quirks resolved in Phase 2
+
+1. **Multi-day wraparound:** Fixed via UTC ISO-8601 `CreationDate` diff (`Math.floor((nowMs - startMs) / 60000)`).
+2. **Owner mismatch & multi-instance blind spot:** Fixed by resolving exact owners via native WTS (`WTSEnumerateProcessesW` + session owner fallback) joined with `Win32_Process` (`SessionId > 0`) and killing only stale `targetUser` PIDs.
+3. **41+ sequential PowerShell launches:** Fixed with one PowerShell CIM query per run.
+4. **Unreachable `else` branch:** Replaced with structured reporting in `src/runner.mjs`.
+5. **Headless 60-second `timeout`:** Removed from `kill_processes.bat`.
+6. **Hardcoded settings:** Moved to `config.json` editable from the webapp.
+7. **Generic process names (`Launcher.exe`, `Untitled.exe`):** Preserved in default `config.json` and now 1-click removable in the UI.
+8. **Locale-dependent AM/PM parsing:** Replaced with locale-independent ISO-8601 UTC (`ToUniversalTime().ToString('o')`).
+9. **Parent-folder log pruning:** Removed from `kill_processes_wrapper.vbs`; pruning now targets `kill_processes_logs/` using `config.keepLogDays`.
+10. **Wrapper exit code discarded:** Fixed — `kill_processes_wrapper.vbs` now exits with `WScript.Quit exitCode`.

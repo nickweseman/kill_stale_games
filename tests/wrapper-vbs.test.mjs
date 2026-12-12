@@ -1,82 +1,64 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { describe, it } from 'node:test';
-import { runWrapperScenario } from './helpers/sandbox.mjs';
+import {
+  BAT_PATH,
+  START_WEBAPP_BAT_PATH,
+  VBS_PATH,
+  runWrapperScenario,
+} from './helpers/sandbox.mjs';
 
-describe('kill_processes_wrapper.vbs execution (sandboxed)', () => {
-  it('creates kill_processes_logs and captures both stdout and stderr into a timestamped log', () => {
-    const res = runWrapperScenario({
-      precreateLogDir: false,
+describe('Windows .bat and .vbs Task Scheduler wrappers', () => {
+  it('batch and VBS files use CRLF line endings and no headless 60s timeout', () => {
+    for (const filePath of [BAT_PATH, VBS_PATH, START_WEBAPP_BAT_PATH]) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      assert.ok(content.includes('\r\n'), `${filePath} should use CRLF`);
+      assert.equal(
+        content.replace(/\r\n/g, '').includes('\n'),
+        false,
+        `${filePath} should not contain bare LF`,
+      );
+    }
+
+    const bat = fs.readFileSync(BAT_PATH, 'utf8');
+    assert.equal(/timeout\s+\/t\s+60/i.test(bat), false, '60-second headless timeout should be removed');
+    assert.match(bat, /src\\cli\.mjs/);
+  });
+
+  it('creates kill_processes_logs, captures stdout+stderr, handles spaces in path, and propagates exit codes', () => {
+    const okRes = runWrapperScenario({
+      dirName: 'kill processes with spaces',
       stubBatContent: [
         '@echo off',
-        'echo WRAPPER_TEST_STDOUT',
-        'echo WRAPPER_TEST_STDERR 1>&2',
+        'echo WRAPPER_STDOUT_OK',
+        'echo WRAPPER_STDERR_OK 1>&2',
+        'exit /b 0',
         '',
       ].join('\r\n'),
-    });
-
-    assert.equal(res.status, 0);
-    assert.equal(res.stderr.trim(), '');
-    assert.equal(res.logDirExists, true);
-    assert.equal(res.logFiles.length, 1);
-    assert.match(res.logFiles[0], /^kill_process_\d{8}_\d{6}\.log$/);
-
-    const logText = res.logContents[res.logFiles[0]];
-    assert.ok(logText.includes('WRAPPER_TEST_STDOUT'), 'Log should capture stdout');
-    assert.ok(logText.includes('WRAPPER_TEST_STDERR'), 'Log should capture stderr');
-  });
-
-  it('handles folder paths containing spaces cleanly', () => {
-    const res = runWrapperScenario({
-      dirName: 'kill processes with spaces',
-      stubBatContent: '@echo off\r\necho SPACED_PATH_OK\r\n',
-    });
-
-    assert.equal(res.status, 0);
-    assert.equal(res.logFiles.length, 1);
-    assert.ok(res.logContents[res.logFiles[0]].includes('SPACED_PATH_OK'));
-  });
-
-  it('prunes kill_process_*.log older than 7 days in logs, script, and parent dirs while preserving recent and unrelated files', () => {
-    const res = runWrapperScenario({
-      precreateLogDir: true,
       seedFiles: [
-        // Should be DELETED (> 7 days, matching prefix + .log)
-        { scope: 'logs', name: 'kill_process_20250101_000001.log', ageDays: 10 },
-        { scope: 'script', name: 'kill_process_20250101_000002.log', ageDays: 10 },
-        { scope: 'parent', name: 'kill_process_20250101_000003.log', ageDays: 10 },
-        // Case-insensitive match should also be DELETED
-        { scope: 'logs', name: 'KILL_PROCESS_20250101_000004.LOG', ageDays: 12 },
-
-        // Should be KEPT (< 7 days)
-        { scope: 'logs', name: 'kill_process_20261210_120000.log', ageDays: 2 },
-        { scope: 'script', name: 'kill_process_20261211_120000.log', ageDays: 1 },
-
-        // Should be KEPT (wrong prefix or wrong extension, even when old)
-        { scope: 'logs', name: 'other_tool_20250101.log', ageDays: 30 },
-        { scope: 'logs', name: 'kill_process_20250101_000005.txt', ageDays: 30 },
-        { scope: 'parent', name: 'unrelated_parent.log', ageDays: 30 },
+        // Legacy parent-folder files should NOT be touched by Phase 2 wrapper
+        { scope: 'parent', name: 'kill_process_20250101_000001.log', ageDays: 30 },
       ],
     });
 
-    assert.equal(res.status, 0);
+    assert.equal(okRes.status, 0);
+    assert.equal(okRes.logDirExists, true);
+    assert.equal(okRes.logFiles.length, 1);
+    assert.match(okRes.logFiles[0], /^kill_process_\d{8}_\d{6}\.log$/);
 
-    // Deleted old logs
-    assert.equal(res.logFiles.includes('kill_process_20250101_000001.log'), false);
-    assert.equal(res.logFiles.includes('KILL_PROCESS_20250101_000004.LOG'), false);
-    assert.equal(res.scriptDirFiles.includes('kill_process_20250101_000002.log'), false);
-    assert.equal(res.parentDirFiles.includes('kill_process_20250101_000003.log'), false);
-
-    // Preserved recent logs and unrelated files
-    assert.equal(res.logFiles.includes('kill_process_20261210_120000.log'), true);
-    assert.equal(res.logFiles.includes('other_tool_20250101.log'), true);
-    assert.equal(res.logFiles.includes('kill_process_20250101_000005.txt'), true);
-    assert.equal(res.scriptDirFiles.includes('kill_process_20261211_120000.log'), true);
-    assert.equal(res.parentDirFiles.includes('unrelated_parent.log'), true);
-
-    // Plus the newly created log from this run
-    const createdLogs = res.logFiles.filter(
-      (f) => /^kill_process_\d{8}_\d{6}\.log$/.test(f) && f !== 'kill_process_20261210_120000.log',
+    const logText = okRes.logContents[okRes.logFiles[0]];
+    assert.ok(logText.includes('WRAPPER_STDOUT_OK'));
+    assert.ok(logText.includes('WRAPPER_STDERR_OK'));
+    assert.equal(
+      okRes.parentDirFiles.includes('kill_process_20250101_000001.log'),
+      true,
+      'Phase 2 wrapper should no longer touch parent folder files',
     );
-    assert.equal(createdLogs.length, 1);
+
+    // Non-zero exit code propagation (fixes Phase 1 quirk 10)
+    const failRes = runWrapperScenario({
+      stubBatContent: '@echo off\r\necho FAIL_TEST 1>&2\r\nexit /b 7\r\n',
+    });
+    assert.equal(failRes.status, 7);
   });
 });

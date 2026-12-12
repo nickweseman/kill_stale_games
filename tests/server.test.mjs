@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { createAppServer } from '../src/server.mjs';
+import { makeTempDir } from './helpers/sandbox.mjs';
+
+const NOW = Date.parse('2026-12-12T20:00:00.000Z');
+const minsAgo = (m) => new Date(NOW - m * 60_000).toISOString();
+
+describe('local webapp HTTP server & API', () => {
+  let tempDir;
+  let server;
+  let baseUrl;
+  const killedPids = [];
+
+  const mockProcesses = [
+    {
+      pid: 7001,
+      name: "Tom & Jerry's (Deluxe) #1 100%!.exe",
+      owner: 'PC\\NickRemote',
+      startTime: minsAgo(210),
+      executablePath: "D:\\Games\\Tom & Jerry\\Tom & Jerry's (Deluxe) #1 100%!.exe",
+      windowTitle: "Tom & Jerry's Deluxe",
+    },
+    {
+      pid: 7002,
+      name: 'Random Background App.exe',
+      owner: 'PC\\NickRemote',
+      startTime: minsAgo(220),
+      executablePath: 'C:\\Tools\\Random Background App.exe',
+      windowTitle: null,
+    },
+    {
+      pid: 7003,
+      name: 'sunshine.exe',
+      owner: 'PC\\NickRemote',
+      startTime: minsAgo(500),
+      executablePath: 'C:\\Program Files\\Sunshine\\sunshine.exe',
+    },
+  ];
+
+  before(async () => {
+    tempDir = makeTempDir('ksg-http-');
+    server = createAppServer({
+      configPath: path.join(tempDir, 'config.json'),
+      statePath: path.join(tempDir, 'data', 'state.json'),
+      logDir: path.join(tempDir, 'logs'),
+      nowFn: () => NOW,
+      listProcesses: () => ({ processes: mockProcesses, warnings: [] }),
+      killProcess: (pid) => {
+        killedPids.push(pid);
+        return { ok: true, error: null };
+      },
+    });
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  async function req(method, urlPath, body) {
+    const res = await fetch(`${baseUrl}${urlPath}`, {
+      method,
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // non-JSON response
+    }
+    return { status: res.status, text, json };
+  }
+
+  it('serves the webapp HTML and blocks path traversal', async () => {
+    const home = await req('GET', '/');
+    assert.equal(home.status, 200);
+    assert.ok(home.text.includes('Kill Stale Games'));
+
+    const traversal = await req('GET', '/../config.json');
+    assert.ok(traversal.status === 403 || traversal.status === 404);
+  });
+
+  it('scans live processes, detects candidates with special characters, and lets user watch or ignore them', async () => {
+    const scan = await req('POST', '/api/scan');
+    assert.equal(scan.status, 200);
+    assert.equal(scan.json.ok, true);
+    assert.equal(killedPids.length, 0);
+
+    const specialName = "Tom & Jerry's (Deluxe) #1 100%!.exe";
+    assert.ok(scan.json.state.candidates[specialName.toLowerCase()]);
+    assert.ok(scan.json.state.candidates['random background app.exe']);
+    assert.equal(scan.json.state.candidates['sunshine.exe'], undefined);
+
+    // Promote special-character candidate to watchlist
+    const watch = await req('POST', '/api/candidates/watch', { name: specialName });
+    assert.equal(watch.status, 200);
+    assert.equal(watch.json.name, specialName);
+    assert.ok(watch.json.config.watchlist.includes(specialName));
+    assert.equal(watch.json.state.candidates[specialName.toLowerCase()], undefined);
+
+    // Ignore the other candidate
+    const ignore = await req('POST', '/api/candidates/ignore', { name: 'Random Background App.exe' });
+    assert.equal(ignore.status, 200);
+    assert.ok(ignore.json.config.customIgnored.includes('Random Background App.exe'));
+    assert.equal(ignore.json.state.candidates['random background app.exe'], undefined);
+
+    // Enforce now kills the newly watched special-character game by PID!
+    const enforce = await req('POST', '/api/enforce');
+    assert.equal(enforce.status, 200);
+    assert.deepEqual(killedPids, [7001]);
+
+    // Remove the special-character game via JSON body cleanly
+    const remove = await req('POST', '/api/watchlist/remove', { name: specialName });
+    assert.equal(remove.status, 200);
+    assert.equal(remove.json.removed, true);
+    assert.equal(remove.json.config.watchlist.includes(specialName), false);
+  });
+
+  it('rejects protected processes on watchlist and manual kill endpoints', async () => {
+    const addProtected = await req('POST', '/api/watchlist', { name: 'sunshine.exe' });
+    assert.equal(addProtected.status, 400);
+    assert.match(addProtected.json.error, /protected/i);
+
+    const killProtected = await req('POST', '/api/kill', { pid: 7003, name: 'sunshine.exe' });
+    assert.equal(killProtected.status, 403);
+    assert.match(killProtected.json.error, /protected/i);
+  });
+
+  it('updates settings and filter category toggles', async () => {
+    const patch = await req('PATCH', '/api/settings', {
+      thresholdMinutes: 150,
+      keepLogDays: 14,
+      filterCategories: { browsers: false },
+    });
+    assert.equal(patch.status, 200);
+    assert.equal(patch.json.config.thresholdMinutes, 150);
+    assert.equal(patch.json.config.keepLogDays, 14);
+    assert.equal(patch.json.config.filterCategories.browsers, false);
+    assert.equal(patch.json.config.filterCategories.windows, true);
+  });
+});
