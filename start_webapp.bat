@@ -16,5 +16,9 @@ if not defined NODE_EXE (
     exit /b 1
 )
 
-"%NODE_EXE%" "%~dp0src\server.mjs" %*
+if "%~1"=="" (
+    "%NODE_EXE%" "%~dp0src\server.mjs" --restart
+) else (
+    "%NODE_EXE%" "%~dp0src\server.mjs" %*
+)
 endlocal

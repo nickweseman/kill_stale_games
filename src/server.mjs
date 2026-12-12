@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -430,30 +431,102 @@ export function createAppServer({
   return server;
 }
 
+/**
+ * Terminates any OTHER running `node.exe` process executing this repo's `src/server.mjs`
+ * so re-running the webapp (or Task Scheduler's `KillStaleGamesWebapp`) cleanly restarts it.
+ */
+export function stopExistingServerInstances({
+  selfPid = process.pid,
+  scriptPath = fileURLToPath(import.meta.url),
+} = {}) {
+  const safePath = scriptPath.replace(/'/g, "''");
+  const ps = [
+    `$self = ${Number(selfPid)}`,
+    `$target = '${safePath}'.ToLowerInvariant()`,
+    `$procs = Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue`,
+    `foreach ($p in $procs) {`,
+    `  if ([int]$p.ProcessId -eq $self) { continue }`,
+    `  $cmd = [string]$p.CommandLine`,
+    `  if ($cmd -and ($cmd.ToLowerInvariant().Contains($target) -or $cmd.ToLowerInvariant() -like '*kill_processes*src\\server.mjs*')) {`,
+    `    Stop-Process -Id ([int]$p.ProcessId) -Force -ErrorAction SilentlyContinue`,
+    `  }`,
+    `}`,
+  ].join('; ');
+
+  spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
+    { encoding: 'utf8', timeout: 10_000, windowsHide: true },
+  );
+}
+
+/**
+ * Starts listening on `(port, host)`, retrying briefly on `EADDRINUSE` so a freshly
+ * terminated previous instance has time to release the TCP socket.
+ */
+export function listenWithRetry(server, { port, host, maxAttempts = 15, delayMs = 200 } = {}) {
+  return new Promise((resolve, reject) => {
+    let attempts = 0;
+
+    const tryListen = () => {
+      attempts++;
+      const onError = (err) => {
+        server.off('listening', onListening);
+        if (err && err.code === 'EADDRINUSE' && attempts < maxAttempts) {
+          setTimeout(tryListen, delayMs);
+          return;
+        }
+        reject(err);
+      };
+      const onListening = () => {
+        server.off('error', onError);
+        resolve();
+      };
+
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(port, host);
+    };
+
+    tryListen();
+  });
+}
+
 const isDirectEntry =
   process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectEntry) {
+  const args = new Set(process.argv.slice(2));
+  const shouldRestart = args.has('--restart');
   const config = loadConfig();
   const port = Number(process.env.PORT) || config.serverPort || 8787;
   const host = process.env.HOST || config.bindHost || '0.0.0.0';
   const server = createAppServer();
 
-  server.on('error', (err) => {
-    if (err && err.code === 'EADDRINUSE') {
-      console.log(`Kill Stale Games webapp is already running on port ${port}.`);
-      process.exit(0);
-    }
-    console.error(`Failed to start webapp server: ${err.message}`);
-    process.exit(1);
-  });
+  if (shouldRestart) {
+    stopExistingServerInstances();
+  }
 
-  server.listen(port, host, () => {
-    const urls = getLanUrls(port);
-    console.log('Kill Stale Games webapp is running:');
-    for (const u of urls) {
-      console.log(`  -> ${u}`);
-    }
-    console.log('Press Ctrl+C to stop.');
-  });
+  listenWithRetry(server, {
+    port,
+    host,
+    maxAttempts: shouldRestart ? 15 : 1,
+    delayMs: 200,
+  })
+    .then(() => {
+      const urls = getLanUrls(port);
+      console.log('Kill Stale Games webapp is running:');
+      for (const u of urls) {
+        console.log(`  -> ${u}`);
+      }
+      console.log('Press Ctrl+C to stop.');
+    })
+    .catch((err) => {
+      if (err && err.code === 'EADDRINUSE') {
+        console.log(`Kill Stale Games webapp is already running on port ${port}.`);
+        process.exit(0);
+      }
+      console.error(`Failed to start webapp server: ${err.message}`);
+      process.exit(1);
+    });
 }

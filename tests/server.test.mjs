@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createAppServer } from '../src/server.mjs';
+import { createAppServer, listenWithRetry } from '../src/server.mjs';
 import { makeTempDir } from './helpers/sandbox.mjs';
 
 const NOW = Date.parse('2026-12-12T20:00:00.000Z');
@@ -195,5 +195,27 @@ describe('local webapp HTTP server & API', () => {
     assert.equal(patch.json.config.keepLogDays, 14);
     assert.equal(patch.json.config.filterCategories.browsers, false);
     assert.equal(patch.json.config.filterCategories.windows, true);
+  });
+
+  it('listenWithRetry binds cleanly once a previous server releases the port', async () => {
+    const s1 = createAppServer({
+      configPath: path.join(tempDir, 'config.json'),
+      statePath: path.join(tempDir, 'data', 'state.json'),
+      listProcesses: () => ({ processes: [], warnings: [] }),
+    });
+    await listenWithRetry(s1, { port: 0, host: '127.0.0.1', maxAttempts: 1 });
+    const occupiedPort = s1.address().port;
+
+    const s2 = createAppServer({
+      configPath: path.join(tempDir, 'config.json'),
+      statePath: path.join(tempDir, 'data', 'state.json'),
+      listProcesses: () => ({ processes: [], warnings: [] }),
+    });
+
+    // Release s1 after 150ms while s2 is retrying
+    setTimeout(() => s1.close(), 150);
+    await listenWithRetry(s2, { port: occupiedPort, host: '127.0.0.1', maxAttempts: 15, delayMs: 50 });
+    assert.equal(s2.address().port, occupiedPort);
+    await new Promise((resolve) => s2.close(resolve));
   });
 });
