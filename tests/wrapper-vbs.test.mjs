@@ -33,6 +33,15 @@ describe('Windows .bat and .vbs Task Scheduler wrappers', () => {
     const bat = fs.readFileSync(BAT_PATH, 'utf8');
     assert.equal(/timeout\s+\/t\s+60/i.test(bat), false, '60-second headless timeout should be removed');
     assert.match(bat, /src\\cli\.mjs/);
+
+    const hiddenVbs = fs.readFileSync(START_WEBAPP_HIDDEN_VBS_PATH, 'utf8');
+    assert.match(hiddenVbs, /objShell\.Run\(.*,\s*0,\s*True\)/i, 'hidden webapp VBS should wait for exit code');
+    assert.match(hiddenVbs, /WScript\.Quit\s+exitCode/i, 'hidden webapp VBS should propagate exit code');
+
+    const installBat = fs.readFileSync(INSTALL_ELEVATED_BAT_PATH, 'utf8');
+    assert.match(installBat, /-RestartCount\s+999/, 'installer should configure RestartCount');
+    assert.match(installBat, /-RestartInterval\s+\(New-TimeSpan\s+-Minutes\s+1\)/, 'installer should configure RestartInterval');
+    assert.match(installBat, /_Nick/, 'installer should set Task Scheduler Author to _Nick');
   });
 
   it('creates kill_processes_logs, captures stdout+stderr, handles spaces in path, and propagates exit codes', () => {

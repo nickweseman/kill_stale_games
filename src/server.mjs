@@ -30,6 +30,56 @@ import { killProcessByPid, listWindowsProcesses } from './windows-processes.mjs'
 
 const PUBLIC_DIR = path.join(REPO_ROOT, 'public');
 const MAX_BODY_BYTES = 128 * 1024;
+export const DEFAULT_WEBAPP_LOG_PATH = path.join(DEFAULT_LOG_DIR, 'webapp.log');
+
+/**
+ * Lightweight append-only file logger for the background webapp server.
+ * Rotates to `<logFilePath>.prev` once the file reaches `maxBytes`.
+ * Never throws on filesystem errors so transient locks cannot crash the server.
+ */
+export function createWebappLogger(
+  logFilePath = DEFAULT_WEBAPP_LOG_PATH,
+  { maxBytes = 1024 * 1024, mirrorConsole = false, nowFn = () => Date.now() } = {},
+) {
+  function write(level, message, err) {
+    const ts = new Date(nowFn()).toISOString();
+    const detail = err ? `\n${err.stack || err.message || String(err)}` : '';
+    const line = `[${ts}] [${level}] ${message}${detail}`;
+
+    if (mirrorConsole) {
+      if (level === 'ERROR') {
+        console.error(line);
+      } else {
+        console.log(line);
+      }
+    }
+
+    try {
+      fs.mkdirSync(path.dirname(logFilePath), { recursive: true });
+      if (maxBytes > 0 && fs.existsSync(logFilePath)) {
+        const size = fs.statSync(logFilePath).size;
+        if (size >= maxBytes) {
+          const prevPath = `${logFilePath}.prev`;
+          try {
+            fs.renameSync(logFilePath, prevPath);
+          } catch {
+            // If rotation fails (e.g. transient lock), continue appending
+          }
+        }
+      }
+      fs.appendFileSync(logFilePath, `${line}\n`, 'utf8');
+    } catch {
+      // Never crash the server due to log I/O failure
+    }
+  }
+
+  return {
+    logFilePath,
+    info: (msg) => write('INFO', msg),
+    warn: (msg, err) => write('WARN', msg, err),
+    error: (msg, err) => write('ERROR', msg, err),
+  };
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -498,10 +548,37 @@ const isDirectEntry =
 if (isDirectEntry) {
   const args = new Set(process.argv.slice(2));
   const shouldRestart = args.has('--restart');
+  const logger = createWebappLogger(DEFAULT_WEBAPP_LOG_PATH, { mirrorConsole: true });
   const config = loadConfig();
   const port = Number(process.env.PORT) || config.serverPort || 8787;
   const host = process.env.HOST || config.bindHost || '0.0.0.0';
   const server = createAppServer();
+
+  logger.info(
+    `Starting Kill Stale Games webapp (pid=${process.pid}, host=${host}, port=${port}, restart=${shouldRestart})`,
+  );
+
+  process.on('uncaughtException', (err) => {
+    logger.error('Uncaught exception in webapp server; exiting for restart.', err);
+    process.exit(1);
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    const err = reason instanceof Error ? reason : new Error(String(reason));
+    logger.error('Unhandled promise rejection in webapp server; exiting for restart.', err);
+    process.exit(1);
+  });
+
+  const handleSignal = (signal) => {
+    logger.info(`Received ${signal}; shutting down webapp server.`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+  process.on('SIGINT', () => handleSignal('SIGINT'));
+  process.on('SIGTERM', () => handleSignal('SIGTERM'));
+  process.on('exit', (code) => {
+    logger.info(`Webapp server process exiting (pid=${process.pid}, code=${code}).`);
+  });
 
   if (shouldRestart) {
     stopExistingServerInstances();
@@ -514,19 +591,19 @@ if (isDirectEntry) {
     delayMs: 200,
   })
     .then(() => {
+      server.on('error', (err) => {
+        logger.error('HTTP server runtime error.', err);
+      });
       const urls = getLanUrls(port);
-      console.log('Kill Stale Games webapp is running:');
-      for (const u of urls) {
-        console.log(`  -> ${u}`);
-      }
+      logger.info(`Kill Stale Games webapp is running: ${urls.join(', ')}`);
       console.log('Press Ctrl+C to stop.');
     })
     .catch((err) => {
       if (err && err.code === 'EADDRINUSE') {
-        console.log(`Kill Stale Games webapp is already running on port ${port}.`);
+        logger.warn(`Kill Stale Games webapp is already running on port ${port}.`);
         process.exit(0);
       }
-      console.error(`Failed to start webapp server: ${err.message}`);
+      logger.error(`Failed to start webapp server: ${err.message}`, err);
       process.exit(1);
     });
 }

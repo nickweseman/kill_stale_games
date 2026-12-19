@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createAppServer, listenWithRetry } from '../src/server.mjs';
+import { createAppServer, createWebappLogger, listenWithRetry } from '../src/server.mjs';
 import { makeTempDir } from './helpers/sandbox.mjs';
 
 const NOW = Date.parse('2026-12-12T20:00:00.000Z');
@@ -217,5 +217,31 @@ describe('local webapp HTTP server & API', () => {
     await listenWithRetry(s2, { port: occupiedPort, host: '127.0.0.1', maxAttempts: 15, delayMs: 50 });
     assert.equal(s2.address().port, occupiedPort);
     await new Promise((resolve) => s2.close(resolve));
+  });
+
+  it('createWebappLogger writes timestamped entries, error stacks, and rotates to .prev', () => {
+    const logPath = path.join(tempDir, 'nested', 'webapp.log');
+    const logger = createWebappLogger(logPath, {
+      maxBytes: 120,
+      mirrorConsole: false,
+      nowFn: () => NOW,
+    });
+
+    logger.info('Server started');
+    logger.error('Boom', new Error('Simulated crash'));
+
+    const firstText = fs.readFileSync(logPath, 'utf8');
+    assert.ok(firstText.includes('[2026-12-12T20:00:00.000Z] [INFO] Server started'));
+    assert.ok(firstText.includes('[2026-12-12T20:00:00.000Z] [ERROR] Boom'));
+    assert.ok(firstText.includes('Simulated crash'));
+
+    // Next write exceeds maxBytes (120) and rotates previous content to webapp.log.prev
+    logger.warn('After rotation');
+    assert.equal(fs.existsSync(`${logPath}.prev`), true);
+    const rotated = fs.readFileSync(`${logPath}.prev`, 'utf8');
+    assert.ok(rotated.includes('Server started'));
+    const current = fs.readFileSync(logPath, 'utf8');
+    assert.ok(current.includes('[WARN] After rotation'));
+    assert.equal(current.includes('Server started'), false);
   });
 });
