@@ -14,11 +14,13 @@ Scheduled Enforcer Task (existing Task Scheduler job — keep enabled)
                       ├─ writes data/state.json (candidates, liveProcesses, otherUserWatched, killHistory, lastRun)
                       └─ prunes kill_processes_logs/kill_process_*.log (> keepLogDays)
 
-Elevated Webapp Task (`KillStaleGamesWebapp` — registered by install_elevated_autostart.bat)
-  └─ start_webapp_hidden.vbs ──► start_webapp.bat --restart
-       └─ src/server.mjs --restart (kills any prior server.mjs instance, retries bind on 0.0.0.0:8787)
-            ├─ serves public/ (index.html, css/app.css, js/app.js)
-            └─ exposes /api/* reading/writing config.json + data/state.json and triggering scans/kills
+Elevated Webapp Task (`KillStaleGamesWebapp` — registered by install_elevated_autostart.bat, Author=_Nick)
+  └─ start_webapp_hidden.vbs (waits & propagates exit code for Task Scheduler RestartOnFailure: 1m / 999x)
+       └─ start_webapp.bat --restart
+            └─ src/server.mjs --restart (kills any prior server.mjs instance, retries bind on 0.0.0.0:8787)
+                 ├─ logs lifecycle & crashes to kill_processes_logs/webapp.log (1 MB rotation to .prev)
+                 ├─ serves public/ (index.html, css/app.css, js/app.js)
+                 └─ exposes /api/* reading/writing config.json + data/state.json and triggering scans/kills
 ```
 
 ## Configuration & runtime data
@@ -28,6 +30,7 @@ Elevated Webapp Task (`KillStaleGamesWebapp` — registered by install_elevated_
 | `config.json` | Yes | Watchlist (41 default games), `targetUser` (`NickRemote`), `thresholdMinutes` (`180`), `keepLogDays` (`7`), `serverPort` (`8787`), `bindHost` (`0.0.0.0`), `filterCategories`, `customIgnored`. |
 | `data/state.json` | No | `lastRun` metadata, `candidates` map (auto-detected unrecognized games), `liveProcesses` snapshot, `otherUserWatched` (watched games running under other/unknown Windows accounts), `killHistory` (newest 200). |
 | `kill_processes_logs/kill_process_YYYYMMDD_HHMMSS.log` | No | Timestamped output captured by `kill_processes_wrapper.vbs`. Pruned automatically to `keepLogDays`. |
+| `kill_processes_logs/webapp.log` | No | Persistent startup, signal, error, and crash log written by `src/server.mjs` (auto-rotates to `webapp.log.prev` at 1 MB; untouched by enforcer log pruning). |
 
 Both `config.json` and `data/state.json` are written atomically (`write temp file` + `fs.renameSync`) so concurrent scheduled runs and webapp edits cannot corrupt files.
 

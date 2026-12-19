@@ -36,12 +36,16 @@ npm test               # Run the automated test suite (node:test)
 - `install_elevated_autostart.bat` / `start_webapp_admin.bat` / `start_webapp_hidden.vbs` / `start_webapp.bat` → `src/server.mjs` + `public/`: local dark-mode webapp (`http://localhost:8787`).
 - `config.json`: watchlist, threshold, target account, log retention, filter category toggles, and `customIgnored`.
 - `data/state.json`: live scan results, detected candidates, and recent kill history (git-ignored).
-- `kill_processes_logs/`: timestamped scheduled run logs (git-ignored).
+- `kill_processes_logs/`: timestamped scheduled run logs and persistent `webapp.log` (git-ignored).
 - `src/`: modular Node.js core (`config.mjs`, `filters.mjs`, `state.mjs`, `evaluator.mjs`, `windows-processes.mjs`, `runner.mjs`, `cli.mjs`, `server.mjs`).
 - `docs/how-it-works.md`: architecture, API endpoints, filtering rules, and Phase 1 → Phase 2 fixes.
 - `AGENTS.md`: guide for AI coding agents (`CLAUDE.md` points to it).
 
 ## History
+
+### Reliability update (2026-12-19)
+- Added persistent `kill_processes_logs/webapp.log` logging (1 MB rotation to `.prev`) and crash/signal/exit handlers in `src/server.mjs`.
+- Updated `start_webapp_hidden.vbs`, `start_webapp.bat`, and `install_elevated_autostart.bat` so `KillStaleGamesWebapp` tracks the live server, auto-restarts on failure (`RestartCount 999`, `RestartInterval 1m`), and sets Task Scheduler `Author` to `_Nick`.
 
 ### Phase 2 (2026-12-12)
 - Modernized core checker to Node.js (`.mjs`) + single-call PowerShell native WTS/CIM process snapshot while keeping `kill_processes_wrapper.vbs` intact for Task Scheduler.

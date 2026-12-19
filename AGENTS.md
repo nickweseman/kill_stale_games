@@ -33,13 +33,25 @@ The work goes in phases; do one phase at a time and stop for the user's check.
       plus a separate section for watched games running under other/unknown accounts.
     - **Candidates**, **Watchlist** (running games highlighted at top), **Live**, and **Filters & Settings** tabs.
   - Set up elevated hidden auto-start at Windows login via Task Scheduler task `KillStaleGamesWebapp`
-    (`RunLevel Highest`, no UAC prompts after one-time setup via `install_elevated_autostart.bat`), with
-    rerunnable `--restart` support so re-running the task kills any existing webapp instance and starts fresh.
+    (`RunLevel Highest`, `Author` = `_Nick`, no UAC prompts after one-time setup via
+    `install_elevated_autostart.bat`), with rerunnable `--restart` support, `webapp.log` logging,
+    and Task Scheduler `RestartOnFailure` (999 retries, 1-minute interval).
+  - **2026-12-19 reliability hardening** (`facd269`): diagnosed silent webapp exit (last started Dec 13,
+    nothing on `:8787`, no crash trace because `start_webapp_hidden.vbs` was fire-and-forget with no log).
+    Added `createWebappLogger()` in `src/server.mjs` writing to `kill_processes_logs/webapp.log`
+    (auto-rotates to `webapp.log.prev` at 1 MB) + `uncaughtException`/`unhandledRejection`/signal/exit
+    logging, updated `start_webapp_hidden.vbs` to wait (`True`) and propagate exit code, updated
+    `start_webapp.bat` to propagate exit code and avoid hidden `pause`, and updated
+    `install_elevated_autostart.bat` to set `RestartCount 999`, `RestartInterval 1m`,
+    `MultipleInstances StopExisting`, and `Author = _Nick`.
 
 ### Waiting on the user / Next ideas
 
-- Everything from Phase 2 is live and verified. Future Phase 3 ideas (only if requested): promote common
-  user-ignored Windows/Epic/OneDrive helpers into the built-in filter lists, or add an in-app log viewer.
+- **Pending one-time UAC step:** Double-click `install_elevated_autostart.bat` once and approve UAC so
+  the live elevated `KillStaleGamesWebapp` task gets `RestartCount=999`, `RestartInterval=1m`, and
+  `MultipleInstances=StopExisting` (live webapp is already running with `webapp.log` active).
+- Future Phase 3 ideas (only if requested): promote common user-ignored Windows/Epic/OneDrive helpers
+  into the built-in filter lists, or add an in-app log viewer.
 
 ## Two Windows Scheduled Tasks (both are used)
 
@@ -60,17 +72,19 @@ The work goes in phases; do one phase at a time and stop for the user's check.
 - `kill_processes.bat`: thin CRLF shim locating `node.exe` (`PATH` or `C:\Program Files\nodejs\node.exe`)
   and running `src/cli.mjs` with no 60-second timeout.
 - `start_webapp.bat` / `start_webapp_hidden.vbs`: visible and hidden launchers for `src/server.mjs`
-  (default to `--restart` so re-running cleanly replaces any prior server instance).
+  (default to `--restart`; `start_webapp_hidden.vbs` waits on `start_webapp.bat` and propagates its exit
+  code so Task Scheduler tracks `Running` state and triggers `RestartOnFailure` on non-zero exits).
 - `start_webapp_admin.bat`: one-off UAC launcher to restart the webapp elevated.
 - `install_elevated_autostart.bat`: one-time UAC setup that removes any non-elevated Startup shortcut,
-  registers `KillStaleGamesWebapp` (`RunLevel Highest`, `MultipleInstances StopExisting`) in Task Scheduler,
-  and starts it immediately.
+  registers `KillStaleGamesWebapp` (`RunLevel Highest`, `Author` = `_Nick`, `MultipleInstances StopExisting`,
+  `RestartCount 999`, `RestartInterval 1m`) in Task Scheduler, and starts it immediately.
 - `scripts/autostart.mjs`: non-elevated Windows Startup folder shortcut manager
   (`npm run autostart:install` / `autostart:remove` / `autostart:status`).
 - `config.json`: editable JSON configuration (`watchlist`, `targetUser`, `thresholdMinutes`, `keepLogDays`,
   `serverPort`, `bindHost`, `filterCategories`, `customIgnored`). Git-tracked.
 - `data/state.json`: runtime state (`lastRun`, `candidates`, `liveProcesses`, `otherUserWatched`, `killHistory`). Git-ignored.
-- `kill_processes_logs/`: timestamped run logs (`kill_process_YYYYMMDD_HHMMSS.log`). Git-ignored.
+- `kill_processes_logs/`: timestamped enforcer run logs (`kill_process_YYYYMMDD_HHMMSS.log`) and
+  persistent webapp log (`webapp.log`, rotates to `webapp.log.prev` at 1 MB). Git-ignored.
 - `src/`:
   - `filters.mjs`: hardcoded `PROTECTED_PROCESSES` safety blocklist + 5 built-in ignore categories +
     `classifyIgnoredProcess()`.
@@ -86,13 +100,14 @@ The work goes in phases; do one phase at a time and stop for the user's check.
     safe kill-by-integer-PID (`taskkill /F /PID`), and `kill_processes_logs/` log pruner.
   - `runner.mjs`: orchestrates scheduled checks and dry-run scans, formats human-readable log reports.
   - `cli.mjs`: CLI entrypoint (`--dry-run`, `--source <name>`).
-  - `server.mjs`: zero-dependency `node:http` server serving `public/` and JSON API (`/api/*`), plus
+  - `server.mjs`: zero-dependency `node:http` server serving `public/` and JSON API (`/api/*`),
+    `createWebappLogger()` (`kill_processes_logs/webapp.log` + crash/signal/exit handlers), plus
     `stopExistingServerInstances()` and `listenWithRetry()` for `--restart`.
 - `public/`: dark-mode, phone-friendly webapp (`index.html`, `css/app.css`, `js/app.js`). Uses delegated
   event handlers and `esc()` escaping everywhere (never inline `onclick` with process names).
 - `docs/how-it-works.md`: technical architecture, API reference, special-character safety, filter rules,
   and Phase 1 → Phase 2 changelog. **Read before changing core behavior.**
-- `tests/`: `node:test` unit, integration, HTTP API, and wrapper tests (`npm test`, 26 tests).
+- `tests/`: `node:test` unit, integration, HTTP API, and wrapper tests (`npm test`, 27 tests).
 
 ## Working rules
 
