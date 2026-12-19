@@ -53,9 +53,10 @@ The work goes in phases; do one phase at a time and stop for the user's check.
       targeting protected processes (`403`).
     - Fixed `install_elevated_autostart.bat` (`-MultipleInstances IgnoreNew` + `Stop-ScheduledTask`
       before restart), verified live elevated task (`Author=_Nick`, `RestartCount=999`, `PT1M`,
-      `IgnoreNew`) listening strictly on `127.0.0.1:8787` (no `0.0.0.0:8787`), and verified `302`
+      `IgnoreNew`) listening strictly on `127.0.0.1:8787` (no `0.0.0.0:8787`), verified `302`
       redirect to Cloudflare Access on `/` and all 16 `/api/*` routes on the custom domain via the
-      existing `home-pc` `cloudflared` tunnel (`http://127.0.0.1:8787`, Host header override empty).
+      existing `home-pc` `cloudflared` tunnel (`http://127.0.0.1:8787`, Host header override empty),
+      and verified end-to-end One-time PIN login from both PC browser and phone cellular.
 
 ### Waiting on the user / Next ideas
 
