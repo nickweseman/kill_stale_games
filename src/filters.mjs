@@ -34,6 +34,7 @@ export const PROTECTED_PROCESSES = new Set([
   'sunshine.exe',
   'sunshinesvc.exe',
   'sunshine-service.exe',
+  'cloudflared.exe',
 ]);
 
 export const WINDOWS_SYSTEM_PATH_PREFIXES = [

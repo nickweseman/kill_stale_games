@@ -91,8 +91,17 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-function getLanUrls(port) {
+function isLoopbackHost(host) {
+  if (!host || typeof host !== 'string') return false;
+  const h = host.trim().toLowerCase();
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+}
+
+function getLanUrls(port, host = '127.0.0.1') {
   const urls = [`http://localhost:${port}`];
+  if (isLoopbackHost(host)) {
+    return urls;
+  }
   try {
     const nets = os.networkInterfaces();
     for (const addrs of Object.values(nets)) {
@@ -106,6 +115,51 @@ function getLanUrls(port) {
     // Ignore interface lookup failures in restricted environments
   }
   return urls;
+}
+
+function verifyLiveKillTarget({ pid, expectedName, liveByPid, selfPid }) {
+  if (pid === selfPid || isProtectedProcess(expectedName)) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Refused to terminate protected process "${expectedName || pid}".`,
+    };
+  }
+  if (!expectedName) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Process name is required to verify PID before termination.',
+    };
+  }
+
+  const liveProc = liveByPid.get(pid);
+  if (!liveProc) {
+    return {
+      ok: false,
+      status: 409,
+      error: `Process "${expectedName}" (PID ${pid}) is no longer running or cannot be verified.`,
+    };
+  }
+
+  const actualName = typeof liveProc.name === 'string' ? liveProc.name.trim() : '';
+  if (isProtectedProcess(actualName)) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Refused to terminate protected process "${actualName}" (PID ${pid}).`,
+    };
+  }
+
+  if (actualName.toLowerCase() !== expectedName.toLowerCase()) {
+    return {
+      ok: false,
+      status: 409,
+      error: `PID ${pid} mismatch: expected "${expectedName}", but live process is "${actualName || 'unknown'}" (PID may have been recycled). Refused to terminate.`,
+    };
+  }
+
+  return { ok: true, actualName };
 }
 
 function sendJson(res, statusCode, payload) {
@@ -202,13 +256,16 @@ export function createAppServer({
         const state = loadState(statePath);
         const addr = server.address();
         const activePort = typeof addr === 'object' && addr ? addr.port : config.serverPort;
+        const activeHost =
+          typeof addr === 'object' && addr && addr.address ? addr.address : config.bindHost;
         sendJson(res, 200, {
           ok: true,
           config,
           state,
           filterCategories: getFilterCategorySummaries(),
           protectedProcesses: [...PROTECTED_PROCESSES].sort(),
-          networkUrls: getLanUrls(activePort),
+          networkUrls: getLanUrls(activePort, activeHost),
+          loopbackOnly: isLoopbackHost(activeHost),
         });
         return;
       }
@@ -346,6 +403,24 @@ export function createAppServer({
           });
           return;
         }
+        if (!name) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'Process name is required to verify PID before termination.',
+          });
+          return;
+        }
+
+        const snapshot = listProcesses();
+        const liveByPid = new Map((snapshot?.processes || []).map((p) => [Number(p.pid), p]));
+        const verification = verifyLiveKillTarget({ pid, expectedName: name, liveByPid, selfPid });
+        if (!verification.ok) {
+          sendJson(res, verification.status, {
+            ok: false,
+            error: verification.error,
+          });
+          return;
+        }
 
         const outcome = killProcess(pid);
         let errorMsg = outcome?.error || null;
@@ -401,6 +476,8 @@ export function createAppServer({
         const prevState = loadState(statePath);
         const targetUser = loadConfig(configPath).targetUser;
         const nowIso = new Date(nowFn()).toISOString();
+        const snapshot = listProcesses();
+        const liveByPid = new Map((snapshot?.processes || []).map((p) => [Number(p.pid), p]));
         const killedPids = new Set();
         const results = [];
 
@@ -409,7 +486,8 @@ export function createAppServer({
           const name = typeof t?.name === 'string' ? t.name.trim() : '';
           if (!Number.isInteger(pid) || pid <= 0) continue;
 
-          if (pid === selfPid || isProtectedProcess(name)) {
+          const verification = verifyLiveKillTarget({ pid, expectedName: name, liveByPid, selfPid });
+          if (!verification.ok) {
             results.push({
               timestamp: nowIso,
               name: name || `PID ${pid}`,
@@ -420,7 +498,7 @@ export function createAppServer({
                 : null,
               source: 'webapp-manual-all',
               ok: false,
-              error: `Refused to terminate protected process "${name || pid}".`,
+              error: verification.error,
             });
             continue;
           }
@@ -551,7 +629,7 @@ if (isDirectEntry) {
   const logger = createWebappLogger(DEFAULT_WEBAPP_LOG_PATH, { mirrorConsole: true });
   const config = loadConfig();
   const port = Number(process.env.PORT) || config.serverPort || 8787;
-  const host = process.env.HOST || config.bindHost || '0.0.0.0';
+  const host = process.env.HOST || config.bindHost || '127.0.0.1';
   const server = createAppServer();
 
   logger.info(
@@ -594,7 +672,7 @@ if (isDirectEntry) {
       server.on('error', (err) => {
         logger.error('HTTP server runtime error.', err);
       });
-      const urls = getLanUrls(port);
+      const urls = getLanUrls(port, host);
       logger.info(`Kill Stale Games webapp is running: ${urls.join(', ')}`);
       console.log('Press Ctrl+C to stop.');
     })

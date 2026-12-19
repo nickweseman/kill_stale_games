@@ -17,17 +17,18 @@ Scheduled Enforcer Task (existing Task Scheduler job — keep enabled)
 Elevated Webapp Task (`KillStaleGamesWebapp` — registered by install_elevated_autostart.bat, Author=_Nick)
   └─ start_webapp_hidden.vbs (waits & propagates exit code for Task Scheduler RestartOnFailure: 1m / 999x)
        └─ start_webapp.bat --restart
-            └─ src/server.mjs --restart (kills any prior server.mjs instance, retries bind on 0.0.0.0:8787)
+            └─ src/server.mjs --restart (kills any prior server.mjs instance, retries bind on 127.0.0.1:8787)
                  ├─ logs lifecycle & crashes to kill_processes_logs/webapp.log (1 MB rotation to .prev)
                  ├─ serves public/ (index.html, css/app.css, js/app.js)
-                 └─ exposes /api/* reading/writing config.json + data/state.json and triggering scans/kills
+                 ├─ exposes /api/* reading/writing config.json + data/state.json and triggering scans/kills
+                 └─ reached remotely on the custom domain via the PC's Cloudflare Tunnel behind Cloudflare Access
 ```
 
 ## Configuration & runtime data
 
 | File | Tracked in Git? | Purpose |
 | --- | --- | --- |
-| `config.json` | Yes | Watchlist (41 default games), `targetUser` (`NickRemote`), `thresholdMinutes` (`180`), `keepLogDays` (`7`), `serverPort` (`8787`), `bindHost` (`0.0.0.0`), `filterCategories`, `customIgnored`. |
+| `config.json` | Yes | Watchlist (41 default games), `targetUser` (`NickRemote`), `thresholdMinutes` (`180`), `keepLogDays` (`7`), `serverPort` (`8787`), `bindHost` (`127.0.0.1`), `filterCategories`, `customIgnored`. |
 | `data/state.json` | No | `lastRun` metadata, `candidates` map (auto-detected unrecognized games), `liveProcesses` snapshot, `otherUserWatched` (watched games running under other/unknown Windows accounts), `killHistory` (newest 200). |
 | `kill_processes_logs/kill_process_YYYYMMDD_HHMMSS.log` | No | Timestamped output captured by `kill_processes_wrapper.vbs`. Pruned automatically to `keepLogDays`. |
 | `kill_processes_logs/webapp.log` | No | Persistent startup, signal, error, and crash log written by `src/server.mjs` (auto-rotates to `webapp.log.prev` at 1 MB; untouched by enforcer log pruning). |
@@ -43,7 +44,7 @@ For every running Windows process in interactive sessions (`SessionId > 0`):
   - If the filename matches `config.watchlist`, recorded in `otherUserWatched` so the **Running Watchlist** tab surfaces it clearly (and warns if elevation is needed).
 - **Target-user processes** (`owner` matches `config.targetUser` case-insensitively on the bare username after `DOMAIN\`):
   1. **Exact watchlist match** (case-insensitive on `.exe` filename):
-     - If in `PROTECTED_PROCESSES` (`sunshine.exe`, `explorer.exe`, `svchost.exe`, `csrss.exe`, etc.) or `pid === selfPid`: **never killed** (`blockedKills` + warning).
+     - If in `PROTECTED_PROCESSES` (`sunshine.exe`, `cloudflared.exe`, `explorer.exe`, `svchost.exe`, `csrss.exe`, etc.) or `pid === selfPid`: **never killed** (`blockedKills` + warning).
      - Else if `elapsedMinutes >= thresholdMinutes`: queued in `toKill` (`status: 'stale-watched'`) and terminated strictly by **integer PID** (`taskkill.exe /F /PID <pid>`).
      - Else: recorded immediately from 0 minutes onward in `watchedUnderThreshold` / `liveProcesses` (`status: 'watched'`) so it shows up immediately in **Running Watchlist** and highlighted in **Watchlist**.
   2. **Ignored / system filter** (only checked when NOT in `watchlist`, so watched entries like `Launcher.exe` always take precedence):
@@ -80,7 +81,7 @@ Game executables routinely contain spaces, hyphens, apostrophes, `&`, parenthese
 
 | Method & Path | Purpose |
 | --- | --- |
-| `GET /api/status` | Returns `config`, `state`, `filterCategories`, `protectedProcesses`, and `networkUrls`. |
+| `GET /api/status` | Returns `config`, `state`, `filterCategories`, `protectedProcesses`, `networkUrls`, and `loopbackOnly`. |
 | `POST /api/scan` | Runs a safe dry-run scan (`dryRun: true`) and refreshes live processes, running watched games, & candidates. |
 | `POST /api/enforce` | Runs a live check (`dryRun: false`) and terminates any stale watched games. |
 | `POST /api/watchlist` | Body `{ name }`: adds game to watchlist (rejects protected processes). |
@@ -90,8 +91,8 @@ Game executables routinely contain spaces, hyphens, apostrophes, `&`, parenthese
 | `POST /api/candidates/dismiss` | Body `{ name }`: removes candidate from `state.candidates` without ignoring permanently. |
 | `POST /api/ignored` / `/remove` | Body `{ name }`: adds or removes a custom ignored process name. |
 | `PATCH /api/settings` | Updates `targetUser`, `thresholdMinutes`, `keepLogDays`, and/or `filterCategories`. |
-| `POST /api/kill` | Body `{ pid, name, elapsedMinutes? }`: manual Force Kill by integer PID (refuses protected/self; updates `liveProcesses` & `otherUserWatched` immediately). |
-| `POST /api/kill-all` | Body `{ targets: [{ pid, name, elapsedMinutes? }] }`: batch Force Kill by PIDs (refuses protected/self; updates state immediately). |
+| `POST /api/kill` | Body `{ pid, name, elapsedMinutes? }`: manual Force Kill by integer PID (verifies live PID matches `name`, refuses protected/self/mismatched PIDs; updates `liveProcesses` & `otherUserWatched` immediately). |
+| `POST /api/kill-all` | Body `{ targets: [{ pid, name, elapsedMinutes? }] }`: batch Force Kill by PIDs (verifies each live PID matches `name`, refuses protected/self/mismatched PIDs; updates state immediately). |
 
 ## Phase 1 quirks resolved in Phase 2
 

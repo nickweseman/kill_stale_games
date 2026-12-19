@@ -43,13 +43,22 @@ The work goes in phases; do one phase at a time and stop for the user's check.
     logging, updated `start_webapp_hidden.vbs` to wait (`True`) and propagate exit code, updated
     `start_webapp.bat` to propagate exit code and avoid hidden `pause`, and updated
     `install_elevated_autostart.bat` to set `RestartCount 999`, `RestartInterval 1m`,
-    `MultipleInstances StopExisting`, and `Author = _Nick`.
+    `MultipleInstances IgnoreNew`, and `Author = _Nick`.
+  - **2026-12-19 custom domain / Cloudflare Tunnel & remote-safety hardening:**
+    - Switched `bindHost` to loopback-only `127.0.0.1` (`config.json`, `src/config.mjs`, `src/server.mjs`)
+      and updated Settings URL display so LAN IPs are no longer advertised when loopback-bound.
+    - Added `cloudflared.exe` to `PROTECTED_PROCESSES` (`src/filters.mjs`) and added server-side live
+      PID-to-name verification (`verifyLiveKillTarget`) in `POST /api/kill` and `POST /api/kill-all` to
+      reject missing names (`400`), recycled-PID mismatches / missing PIDs (`409`), and spoofed names
+      targeting protected processes (`403`).
+    - Fixed `install_elevated_autostart.bat` (`-MultipleInstances IgnoreNew` + `Stop-ScheduledTask`
+      before restart), verified live elevated task (`Author=_Nick`, `RestartCount=999`, `PT1M`,
+      `IgnoreNew`) listening strictly on `127.0.0.1:8787` (no `0.0.0.0:8787`), and verified `302`
+      redirect to Cloudflare Access on `/` and all 16 `/api/*` routes on the custom domain via the
+      existing `home-pc` `cloudflared` tunnel (`http://127.0.0.1:8787`, Host header override empty).
 
 ### Waiting on the user / Next ideas
 
-- **Pending one-time UAC step:** Double-click `install_elevated_autostart.bat` once and approve UAC so
-  the live elevated `KillStaleGamesWebapp` task gets `RestartCount=999`, `RestartInterval=1m`, and
-  `MultipleInstances=StopExisting` (live webapp is already running with `webapp.log` active).
 - Future Phase 3 ideas (only if requested): promote common user-ignored Windows/Epic/OneDrive helpers
   into the built-in filter lists, or add an in-app log viewer.
 
@@ -76,8 +85,8 @@ The work goes in phases; do one phase at a time and stop for the user's check.
   code so Task Scheduler tracks `Running` state and triggers `RestartOnFailure` on non-zero exits).
 - `start_webapp_admin.bat`: one-off UAC launcher to restart the webapp elevated.
 - `install_elevated_autostart.bat`: one-time UAC setup that removes any non-elevated Startup shortcut,
-  registers `KillStaleGamesWebapp` (`RunLevel Highest`, `Author` = `_Nick`, `MultipleInstances StopExisting`,
-  `RestartCount 999`, `RestartInterval 1m`) in Task Scheduler, and starts it immediately.
+  registers `KillStaleGamesWebapp` (`RunLevel Highest`, `Author` = `_Nick`, `MultipleInstances IgnoreNew`,
+  `RestartCount 999`, `RestartInterval 1m`) in Task Scheduler, stops any prior instance, and starts it immediately.
 - `scripts/autostart.mjs`: non-elevated Windows Startup folder shortcut manager
   (`npm run autostart:install` / `autostart:remove` / `autostart:status`).
 - `config.json`: editable JSON configuration (`watchlist`, `targetUser`, `thresholdMinutes`, `keepLogDays`,
@@ -107,7 +116,7 @@ The work goes in phases; do one phase at a time and stop for the user's check.
   event handlers and `esc()` escaping everywhere (never inline `onclick` with process names).
 - `docs/how-it-works.md`: technical architecture, API reference, special-character safety, filter rules,
   and Phase 1 → Phase 2 changelog. **Read before changing core behavior.**
-- `tests/`: `node:test` unit, integration, HTTP API, and wrapper tests (`npm test`, 27 tests).
+- `tests/`: `node:test` unit, integration, HTTP API, and wrapper tests (`npm test`, 29 tests).
 
 ## Working rules
 
@@ -153,7 +162,8 @@ The work goes in phases; do one phase at a time and stop for the user's check.
 
 ## Decided: do not raise again
 
-- Local-only webapp hosted on this PC (no Netlify deploy / no cloud sync / no login needed; zero Netlify credits).
+- Local PC-hosted webapp bound to loopback (`127.0.0.1:8787`), reachable remotely on the custom domain
+  via the existing `home-pc` Cloudflare Tunnel behind Cloudflare Access (no cloud hosting, no open router ports).
 - Auto-detection pre-filters all 5 categories by default (Windows system, Sunshine/streaming, game launchers/stores,
   browsers/chat, background utilities/drivers), with per-category toggles and custom ignore overrides in the UI.
 - Node.js (`.mjs`) core + single PowerShell process-query helper launched by the existing `kill_processes_wrapper.vbs`.

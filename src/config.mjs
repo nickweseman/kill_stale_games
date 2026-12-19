@@ -63,7 +63,7 @@ export function createDefaultConfig() {
     thresholdMinutes: 180,
     keepLogDays: 7,
     serverPort: 8787,
-    bindHost: '0.0.0.0',
+    bindHost: '127.0.0.1',
     filterCategories,
     watchlist: [...DEFAULT_WATCHLIST],
     customIgnored: [],

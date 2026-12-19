@@ -7,6 +7,8 @@ describe('process filters and safety guardrails', () => {
   it('protects core Windows processes and sunshine.exe from termination', () => {
     assert.equal(isProtectedProcess('sunshine.exe'), true);
     assert.equal(isProtectedProcess('SUNSHINE.EXE'), true);
+    assert.equal(isProtectedProcess('cloudflared.exe'), true);
+    assert.equal(isProtectedProcess('CLOUDFLARED.EXE'), true);
     assert.equal(isProtectedProcess('explorer.exe'), true);
     assert.equal(isProtectedProcess('csrss.exe'), true);
     assert.equal(isProtectedProcess('svchost.exe'), true);

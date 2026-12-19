@@ -155,9 +155,64 @@ describe('local webapp HTTP server & API', () => {
     assert.equal(addProtected.status, 400);
     assert.match(addProtected.json.error, /protected/i);
 
+    const addCloudflared = await req('POST', '/api/watchlist', { name: 'cloudflared.exe' });
+    assert.equal(addCloudflared.status, 400);
+    assert.match(addCloudflared.json.error, /protected/i);
+
     const killProtected = await req('POST', '/api/kill', { pid: 7003, name: 'sunshine.exe' });
     assert.equal(killProtected.status, 403);
     assert.match(killProtected.json.error, /protected/i);
+
+    const killCloudflared = await req('POST', '/api/kill', { pid: 9001, name: 'cloudflared.exe' });
+    assert.equal(killCloudflared.status, 403);
+    assert.match(killCloudflared.json.error, /protected/i);
+  });
+
+  it('verifies live PID-to-name match on /api/kill and /api/kill-all to block recycled PIDs and spoofed names', async () => {
+    killedPids.length = 0;
+
+    // Missing process name
+    const missingName = await req('POST', '/api/kill', { pid: 7004 });
+    assert.equal(missingName.status, 400);
+    assert.match(missingName.json.error, /name is required/i);
+
+    // Recycled PID mismatch (PID 7004 is Cuphead.exe, not DifferentGame.exe)
+    const recycled = await req('POST', '/api/kill', { pid: 7004, name: 'DifferentGame.exe' });
+    assert.equal(recycled.status, 409);
+    assert.match(recycled.json.error, /mismatch/i);
+
+    // Spoofed name targeting a live protected process (PID 7003 is sunshine.exe)
+    const spoofed = await req('POST', '/api/kill', { pid: 7003, name: 'Cuphead.exe' });
+    assert.equal(spoofed.status, 403);
+    assert.match(spoofed.json.error, /protected/i);
+
+    // Non-existent PID (e.g. already exited or Session 0 service)
+    const missingPid = await req('POST', '/api/kill', { pid: 99999, name: 'Cuphead.exe' });
+    assert.equal(missingPid.status, 409);
+    assert.match(missingPid.json.error, /no longer running/i);
+
+    assert.deepEqual(killedPids, []);
+
+    // /api/kill-all rejects mismatched and spoofed targets while killing verified ones
+    const batch = await req('POST', '/api/kill-all', {
+      targets: [
+        { pid: 7004, name: 'WrongName.exe' },
+        { pid: 7003, name: 'Cuphead.exe' },
+        { pid: 7005, name: 'Pikuniku.exe' },
+      ],
+    });
+    assert.equal(batch.status, 200);
+    assert.equal(batch.json.killedCount, 1);
+    assert.equal(batch.json.failedCount, 2);
+    assert.deepEqual(killedPids, [7005]);
+  });
+
+  it('reports loopback-only networkUrls when bound to 127.0.0.1', async () => {
+    const status = await req('GET', '/api/status');
+    assert.equal(status.status, 200);
+    assert.equal(status.json.loopbackOnly, true);
+    assert.equal(status.json.networkUrls.length, 1);
+    assert.match(status.json.networkUrls[0], /^http:\/\/localhost:\d+$/);
   });
 
   it('force-kills single other-user watched PID and batch kill-all while still protecting sunshine.exe', async () => {

@@ -22,6 +22,8 @@ describe('config normalization, validation, and persistence', () => {
     assert.equal(cfg.targetUser, 'NickRemote');
     assert.equal(cfg.thresholdMinutes, 180);
     assert.equal(cfg.keepLogDays, 7);
+    assert.equal(cfg.bindHost, '127.0.0.1');
+    assert.equal(createDefaultConfig().bindHost, '127.0.0.1');
     assert.equal(cfg.watchlist.length, 41);
     assert.deepEqual(cfg.watchlist, DEFAULT_WATCHLIST);
     assert.equal(cfg.filterCategories.windows, true);
@@ -63,6 +65,7 @@ describe('config normalization, validation, and persistence', () => {
   it('blocks adding protected Windows/streaming processes to the watchlist', () => {
     const cfg = createDefaultConfig();
     assert.throws(() => addToWatchlist(cfg, 'sunshine.exe'), /protected/i);
+    assert.throws(() => addToWatchlist(cfg, 'cloudflared.exe'), /protected/i);
     assert.throws(() => addToWatchlist(cfg, 'EXPLORER.EXE'), /protected/i);
     assert.throws(() => addToWatchlist(cfg, 'svchost'), /protected/i);
   });

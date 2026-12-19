@@ -7,7 +7,7 @@ A Windows Task Scheduler utility and local webapp that force-closes watched game
 Zero third-party dependencies (requires Node.js):
 
 ```bash
-npm start              # Launch the local webapp (http://localhost:8787 + home Wi-Fi LAN URL)
+npm start              # Launch the local webapp (http://localhost:8787, loopback-only)
 npm run scan           # Run a safe dry-run scan (lists matches & candidates without killing anything)
 npm run check          # Run one full enforcement check
 npm test               # Run the automated test suite (node:test)
@@ -22,10 +22,10 @@ npm test               # Run the automated test suite (node:test)
 ## Features
 
 - **Running Watchlist (Immediate Detection):** See any watched game running under `NickRemote` from **0 minutes onward** with live elapsed time, progress bar toward the 180-minute limit, countdown, **Force Kill**, and **Force Kill All**. Also surfaces watched games running under other/unknown Windows accounts so testing is transparent.
-- **Easy Watchlist Management:** Add or remove games from any browser on your PC (`http://localhost:8787`) or phone over home Wi-Fi. Spaces, hyphens, apostrophes, `&`, parentheses, `%`, `!`, Unicode, and pasted full Windows paths are handled safely. Running watched games are highlighted at the top of the list.
+- **Easy Watchlist Management:** Add or remove games from any browser on your PC (`http://localhost:8787`) or remotely on your phone via the custom domain (Cloudflare Tunnel + Cloudflare Access). Spaces, hyphens, apostrophes, `&`, parentheses, `%`, `!`, Unicode, and pasted full Windows paths are handled safely. Running watched games are highlighted at the top of the list.
 - **Auto-Detected Game Candidates:** Any unrecognized process owned by `NickRemote` running for 3+ hours (that isn't a known Windows system process, `sunshine.exe`, game launcher/store, browser/chat app, or background utility) shows up in the **Candidates** inbox with one-click **+ Watch**, **Ignore**, or **Dismiss**.
 - **Live Process View:** Inspect what `NickRemote` is running right now to add new games or ignore apps before they even reach 3 hours.
-- **Hardcoded Safety Guardrails:** Core Windows processes (`explorer.exe`, `svchost.exe`, `csrss.exe`, etc.) and `sunshine.exe` can never be added to the watchlist or terminated.
+- **Hardcoded Safety Guardrails:** Core Windows processes (`explorer.exe`, `svchost.exe`, `csrss.exe`, etc.), `sunshine.exe`, and `cloudflared.exe` can never be added to the watchlist or terminated, and manual **Force Kill** verifies the live PID's process name on the server before calling `taskkill`.
 - **Two Complementary Scheduled Tasks:**
   1. `kill_processes_wrapper.vbs` (your existing periodic enforcer task): runs on its schedule to automatically kill stale games, detect candidates, and write/prune logs in `kill_processes_logs/`.
   2. `KillStaleGamesWebapp`: keeps the local web dashboard running elevated in the background.
@@ -42,6 +42,11 @@ npm test               # Run the automated test suite (node:test)
 - `AGENTS.md`: guide for AI coding agents (`CLAUDE.md` points to it).
 
 ## History
+
+### Remote access & security hardening (2026-12-19)
+- Bound the webapp strictly to loopback (`127.0.0.1:8787`) and exposed it remotely on the custom domain via the existing Cloudflare Tunnel protected by Cloudflare Access (covering `/` and all `/api/*` routes).
+- Added `cloudflared.exe` to `PROTECTED_PROCESSES` and added server-side live PID-to-name verification in `/api/kill` and `/api/kill-all` to reject recycled-PID mismatches and spoofed names.
+- Updated Settings to display loopback-only URLs when bound to `127.0.0.1`.
 
 ### Reliability update (2026-12-19)
 - Added persistent `kill_processes_logs/webapp.log` logging (1 MB rotation to `.prev`) and crash/signal/exit handlers in `src/server.mjs`.

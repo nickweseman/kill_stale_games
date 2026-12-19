@@ -620,8 +620,12 @@
       </section>
 
       <section class="card">
-        <h2>Local &amp; Home Wi-Fi URLs</h2>
-        <p class="card-desc">Bookmark any of these on this PC or your phone on the same Wi-Fi network:</p>
+        <h2>${app.data.loopbackOnly ? 'Local URL' : 'Local &amp; Home Wi-Fi URLs'}</h2>
+        <p class="card-desc">${
+          app.data.loopbackOnly
+            ? 'Bound to loopback (127.0.0.1) on this PC. Use the custom domain for remote or phone access:'
+            : 'Bookmark any of these on this PC or your phone on the same Wi-Fi network:'
+        }</p>
         <div class="code-chips">
           ${(networkUrls || []).map((u) => `<span class="code-chip">${esc(u)}</span>`).join('')}
         </div>

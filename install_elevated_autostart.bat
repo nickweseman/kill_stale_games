@@ -25,7 +25,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument ('\"' + $vbs + '\"') -WorkingDirectory $dir; " ^
   "$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; " ^
   "$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest; " ^
-  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances StopExisting -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1); " ^
+  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1); " ^
   "Register-ScheduledTask -TaskName 'KillStaleGamesWebapp' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null; " ^
   "$xml = [xml](Export-ScheduledTask -TaskName 'KillStaleGamesWebapp'); " ^
   "$ns = $xml.DocumentElement.NamespaceURI; " ^
@@ -35,6 +35,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "if ($author) { $author.InnerText = '_Nick' } else { $author = $xml.CreateElement('Author', $ns); $author.InnerText = '_Nick'; $desc = $reg.SelectSingleNode('*[local-name()=\"Description\"]'); if ($desc) { $reg.InsertBefore($author, $desc) | Out-Null } else { $reg.AppendChild($author) | Out-Null } }; " ^
   "Register-ScheduledTask -TaskName 'KillStaleGamesWebapp' -Xml $xml.OuterXml -Force | Out-Null; " ^
   "Write-Host 'Registered elevated logon task: KillStaleGamesWebapp (Author=_Nick, auto-restart enabled)'; " ^
+  "Stop-ScheduledTask -TaskName 'KillStaleGamesWebapp' -ErrorAction SilentlyContinue; " ^
   "Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" | Where-Object { $_.CommandLine -like '*kill_processes*src\server.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; " ^
   "Start-Sleep -Milliseconds 500; " ^
   "Start-ScheduledTask -TaskName 'KillStaleGamesWebapp'; " ^

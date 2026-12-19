@@ -4,7 +4,7 @@
   "thresholdMinutes": 180,
   "keepLogDays": 7,
   "serverPort": 8787,
-  "bindHost": "0.0.0.0",
+  "bindHost": "127.0.0.1",
   "filterCategories": {
     "windows": true,
     "streaming": true,
@@ -71,6 +71,10 @@
     "EpicOnlineServicesUserHelper.exe",
     "OneDrive.Sync.Service.exe",
     "ActionsServer.exe",
-    "EdgeGameAssist.exe"
+    "EdgeGameAssist.exe",
+    "MicrosoftStartFeedProvider.exe",
+    "copilotapp.exe",
+    "copilotapphost.exe",
+    "gameoverlayui64.exe"
   ]
 }
