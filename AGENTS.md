@@ -58,8 +58,43 @@ The work goes in phases; do one phase at a time and stop for the user's check.
       existing `home-pc` `cloudflared` tunnel (`http://127.0.0.1:8787`, Host header override empty),
       and verified end-to-end One-time PIN login from both PC browser and phone cellular.
 
-### Waiting on the user / Next ideas
+  - **2026-12-21 MCP endpoint + dual auth (static bearer OR OAuth 2.1):**
+    - Added zero-dependency Streamable HTTP MCP server (`src/mcp.mjs`) mounted at `/mcp` in `src/server.mjs`
+      supporting protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` (`GET /mcp` →
+      `405 Allow: POST`; `DELETE /mcp` → `204`), with 11 full read+write tools (`games:read`: `get_status`,
+      `scan_processes`; `games:write`: `enforce_stale_games`, `kill_process`, `kill_processes`,
+      `add_to_watchlist`, `remove_from_watchlist`, `add_to_ignored`, `remove_from_ignored`,
+      `dismiss_candidate`, `update_settings`) preserving `PROTECTED_PROCESSES` and live PID-to-name checks.
+    - Added dual auth (`src/auth.mjs`, `src/oauth.mjs`, `src/mint-token.mjs`, `src/revoke-oauth.mjs`):
+      - **Static bearer token:** `scrypt` hash stored in Windows Credential Manager
+        (`kill-stale-games:token-hash`); `npm run mint-token` mints/rotates and copies plaintext directly
+        to clipboard via `clip.exe` without printing it. Grants full `games:read games:write`.
+      - **OAuth 2.1:** canonical public origin in git-ignored `data/public_url.txt`; RFC 9728
+        (`/.well-known/oauth-protected-resource` + `.../mcp`), RFC 8414
+        (`/.well-known/oauth-authorization-server`), rate-limited/capped RFC 7591 DCR
+        (`POST /oauth/register`), optional `data/oauth_static_client.json` fallback, mandatory PKCE `S256`
+        on PIN-gated `/oauth/authorize` (CSRF-protected consent screen, `games:read` default + `games:write`
+        explicit opt-in, no `form-action` CSP directive), audience-bound HS256 JWTs
+        (`data/oauth_signing_key.txt`), server-side scope enforcement (`403 insufficient_scope`), and
+        rotating SHA-256-hashed refresh tokens (`data/oauth_store.json`) with family-wide reuse revocation.
+      - **Instant OAuth revocation (static bearer unaffected):** run `npm run revoke-oauth` (deletes
+        `data/oauth_signing_key.txt` + `data/oauth_store.json`) and restart `KillStaleGamesWebapp`.
+    - **Cloudflare Access layout (live 2026-12-21):** whole-host Nick-only One-time PIN app gates `/`,
+      `/api/*`, and `/oauth/authorize`; `AI bypass` apps cover `/mcp` and the 3 OAuth machine paths
+      (`/.well-known/oauth-*`, `/oauth/token`, `/oauth/register`).
+    - **Verification (2026-12-21):** 9/9 new tests in `tests/mcp-oauth.test.mjs` + 23/23 other core tests
+      pass (note: `tests/config.test.mjs` has 1 expected mismatch against uncommitted live `config.json`
+      `thresholdMinutes: 120`). Verified live on the custom domain: `/`, `/api/status`, `/oauth/authorize`
+      → `302` to Access PIN; both RFC 9728 paths + RFC 8414 → `200` JSON; `/oauth/token` → `401`;
+      `/oauth/register` `{}` → `400`; `/mcp` unauthenticated → `401` with `resource_metadata`; `GET /mcp`
+      → `405 Allow: POST`; `/mcp` with live static bearer token → `200` (`tools/list` = 11 tools).
+      **Untested in Gemini web UI** until Nick completes the browser OAuth flow on the custom domain.
 
+### Where work picks up next
+
+- Save the static bearer token from your clipboard into your password manager and clear your clipboard.
+- Connect the custom domain `/mcp` endpoint in Gemini (`gemini.google.com` custom MCP) to verify the
+  browser PIN + `Approve Kill Stale Games MCP` consent flow end-to-end.
 - Future Phase 3 ideas (only if requested): promote common user-ignored Windows/Epic/OneDrive helpers
   into the built-in filter lists, or add an in-app log viewer.
 
@@ -110,14 +145,20 @@ The work goes in phases; do one phase at a time and stop for the user's check.
     safe kill-by-integer-PID (`taskkill /F /PID`), and `kill_processes_logs/` log pruner.
   - `runner.mjs`: orchestrates scheduled checks and dry-run scans, formats human-readable log reports.
   - `cli.mjs`: CLI entrypoint (`--dry-run`, `--source <name>`).
-  - `server.mjs`: zero-dependency `node:http` server serving `public/` and JSON API (`/api/*`),
-    `createWebappLogger()` (`kill_processes_logs/webapp.log` + crash/signal/exit handlers), plus
-    `stopExistingServerInstances()` and `listenWithRetry()` for `--restart`.
+  - `auth.mjs`: scrypt static bearer hashing/verification, Windows Credential Manager (`CredReadW`/`CredWriteW`),
+    `data/public_url.txt` loader, dual-auth resolver, and RFC 9728 `WWW-Authenticate` builder.
+  - `oauth.mjs`: self-contained OAuth 2.1 AS (RFC 9728/8414/7591 DCR, optional static client, PKCE S256,
+    CSRF consent screen, HS256 audience-bound JWTs, rotating SHA-256 refresh tokens with family revocation).
+  - `mcp.mjs`: zero-dependency Streamable HTTP MCP handler at `/mcp` with 11 read/write tools and scope checks.
+  - `mint-token.mjs` / `revoke-oauth.mjs`: CLIs (`npm run mint-token`, `npm run revoke-oauth`).
+  - `server.mjs`: zero-dependency `node:http` server serving `public/`, JSON API (`/api/*`), `/mcp`, and
+    OAuth 2.1 endpoints, `createWebappLogger()` (`kill_processes_logs/webapp.log` + crash/signal/exit
+    handlers), plus `stopExistingServerInstances()` and `listenWithRetry()` for `--restart`.
 - `public/`: dark-mode, phone-friendly webapp (`index.html`, `css/app.css`, `js/app.js`). Uses delegated
   event handlers and `esc()` escaping everywhere (never inline `onclick` with process names).
 - `docs/how-it-works.md`: technical architecture, API reference, special-character safety, filter rules,
   and Phase 1 → Phase 2 changelog. **Read before changing core behavior.**
-- `tests/`: `node:test` unit, integration, HTTP API, and wrapper tests (`npm test`, 29 tests).
+- `tests/`: `node:test` unit, integration, HTTP API, MCP/OAuth dual-auth, and wrapper tests (38 tests).
 
 ## Working rules
 

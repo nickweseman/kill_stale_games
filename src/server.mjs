@@ -5,6 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  CREDENTIAL_TARGET,
+  DEFAULT_PUBLIC_URL_PATH,
+  createAuthResolver,
+  loadPublicUrl,
+  readWindowsCredential,
+} from './auth.mjs';
+import {
   DEFAULT_CONFIG_PATH,
   REPO_ROOT,
   addToCustomIgnored,
@@ -19,6 +26,8 @@ import {
   getFilterCategorySummaries,
   isProtectedProcess,
 } from './filters.mjs';
+import { createMcpHandler } from './mcp.mjs';
+import { DEFAULT_DATA_DIR, createOAuthServer } from './oauth.mjs';
 import { DEFAULT_LOG_DIR, runCheck } from './runner.mjs';
 import {
   DEFAULT_STATE_PATH,
@@ -230,16 +239,63 @@ export function createAppServer({
   configPath = DEFAULT_CONFIG_PATH,
   statePath = DEFAULT_STATE_PATH,
   logDir = DEFAULT_LOG_DIR,
+  dataDir = DEFAULT_DATA_DIR,
+  publicUrl = undefined,
+  publicUrlPath = DEFAULT_PUBLIC_URL_PATH,
+  getStaticTokenHash = () => readWindowsCredential(CREDENTIAL_TARGET),
+  dcrMaxPerHour = undefined,
+  dcrMaxClients = undefined,
   listProcesses = listWindowsProcesses,
   killProcess = killProcessByPid,
   nowFn = () => Date.now(),
   selfPid = process.pid,
 } = {}) {
+  const resolvedPublicUrl =
+    publicUrl !== undefined ? publicUrl : loadPublicUrl(publicUrlPath);
+  const oauthServer = resolvedPublicUrl
+    ? createOAuthServer({
+        publicUrl: resolvedPublicUrl,
+        dataDir,
+        nowFn,
+        ...(dcrMaxPerHour !== undefined ? { dcrMaxPerHour } : {}),
+        ...(dcrMaxClients !== undefined ? { dcrMaxClients } : {}),
+      })
+    : null;
+  const authResolver = createAuthResolver({
+    getStaticTokenHash,
+    oauthServer,
+  });
+  const handleMcp = createMcpHandler({
+    configPath,
+    statePath,
+    logDir,
+    listProcesses,
+    killProcess,
+    verifyLiveKillTarget,
+    nowFn,
+    selfPid,
+    authResolver,
+    publicUrl: oauthServer ? oauthServer.publicUrl : null,
+  });
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
       const pathname = url.pathname;
       const method = (req.method || 'GET').toUpperCase();
+
+      if (pathname === '/mcp') {
+        await handleMcp(req, res);
+        return;
+      }
+
+      if (
+        oauthServer &&
+        (pathname.startsWith('/.well-known/oauth-') || pathname.startsWith('/oauth/'))
+      ) {
+        const handled = await oauthServer.handleRequest(req, res, url);
+        if (handled) return;
+      }
 
       if (!pathname.startsWith('/api/')) {
         if (method !== 'GET' && method !== 'HEAD') {
