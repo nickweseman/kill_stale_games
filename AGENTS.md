@@ -58,7 +58,7 @@ The work goes in phases; do one phase at a time and stop for the user's check.
       existing `home-pc` `cloudflared` tunnel (`http://127.0.0.1:8787`, Host header override empty),
       and verified end-to-end One-time PIN login from both PC browser and phone cellular.
 
-  - **2026-12-21 MCP endpoint + dual auth (static bearer OR OAuth 2.1):**
+  - **2026-12-21 MCP endpoint + dual auth (static bearer OR OAuth 2.1, `fd23ab8`):**
     - Added zero-dependency Streamable HTTP MCP server (`src/mcp.mjs`) mounted at `/mcp` in `src/server.mjs`
       supporting protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` (`GET /mcp` →
       `405 Allow: POST`; `DELETE /mcp` → `204`), with 11 full read+write tools (`games:read`: `get_status`,
@@ -127,7 +127,12 @@ The work goes in phases; do one phase at a time and stop for the user's check.
   (`npm run autostart:install` / `autostart:remove` / `autostart:status`).
 - `config.json`: editable JSON configuration (`watchlist`, `targetUser`, `thresholdMinutes`, `keepLogDays`,
   `serverPort`, `bindHost`, `filterCategories`, `customIgnored`). Git-tracked.
-- `data/state.json`: runtime state (`lastRun`, `candidates`, `liveProcesses`, `otherUserWatched`, `killHistory`). Git-ignored.
+- `data/` (git-ignored):
+  - `data/state.json`: runtime state (`lastRun`, `candidates`, `liveProcesses`, `otherUserWatched`, `killHistory`).
+  - `data/public_url.txt`: canonical public origin (`https://<custom domain>`, no trailing slash) used for OAuth `issuer`, `resource` (`<origin>/mcp`), `aud`, and `resource_metadata`.
+  - `data/oauth_signing_key.txt`: auto-generated 48-byte HS256 signing key for OAuth access tokens.
+  - `data/oauth_store.json`: registered DCR clients, SHA-256-hashed refresh tokens (never plaintext), and revoked token families.
+  - `data/oauth_static_client.json` (optional): pre-configured static `client_id` / `client_secret` (or `client_secret_hash`) + `redirect_uris` fallback.
 - `kill_processes_logs/`: timestamped enforcer run logs (`kill_process_YYYYMMDD_HHMMSS.log`) and
   persistent webapp log (`webapp.log`, rotates to `webapp.log.prev` at 1 MB). Git-ignored.
 - `src/`:
@@ -182,6 +187,11 @@ The work goes in phases; do one phase at a time and stop for the user's check.
 - **Restarting the live webapp after backend edits.** Changes under `public/` take effect on browser
   refresh, while changes under `src/` require restarting the running `KillStaleGamesWebapp` instance
   (re-run `KillStaleGamesWebapp` in Task Scheduler or `start_webapp_admin.bat`).
+- **MCP & dual auth (do not regress).**
+  - Keep `/mcp` gated by dual auth (static `scrypt` bearer token in Windows Credential Manager `kill-stale-games:token-hash`, OR audience-bound OAuth 2.1 HS256 JWT). Keep `/`, `/api/*`, and `/oauth/authorize` behind whole-host Cloudflare Access Nick-only PIN; only `/mcp`, `/.well-known/oauth-*`, `/oauth/token`, and `/oauth/register` use the `AI bypass` policy.
+  - Keep `games:read` as the default OAuth grant and `games:write` as opt-in on `/oauth/authorize`, enforced server-side (`READ_TOOLS` in `src/mcp.mjs` — any unlisted tool requires `games:write`).
+  - Never add `form-action 'self'` to `/oauth/authorize`'s `Content-Security-Policy` (blocks Chromium/Edge OAuth callback redirects).
+  - Never commit `data/`, bearer tokens/hashes, OAuth keys/stores, or the custom domain hostname.
 - **Logs & privacy.** Never commit `kill_processes_logs/`, `data/`, or `*.log` files.
 - **Git.** Branch `master` (the user prefers it over `main`), remote `origin` →
   `https://github.com/nickweseman/kill_stale_games`. Commit and push finished, tested work.
